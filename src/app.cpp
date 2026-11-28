@@ -281,6 +281,12 @@ private:
                     game_features::set_max_wanted_level(max_wanted_level_);
                 }
                 ImGui::EndDisabled();
+                ImGui::Spacing();
+                ImGui::BeginDisabled(!game_features::waypoint_teleport_available());
+                if (ImGui::Button("Teleport to map waypoint")) {
+                    game_features::teleport_to_waypoint();
+                }
+                ImGui::EndDisabled();
                 const auto action_status = game_features::status();
                 ImGui::TextDisabled("%s", action_status);
                 const auto runtime_status = utf8(native_invoker::status());

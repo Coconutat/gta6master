@@ -5,6 +5,7 @@
 
 #include <atomic>
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
@@ -18,6 +19,18 @@ constexpr std::uint64_t kSetEntityInvincible = 0x3BD903475A3C78C9;
 constexpr std::uint64_t kSetPedStaminaFullFraction = 0x76405DE098A97F2F;
 constexpr std::uint64_t kSetPlayerWantedLevel = 0x88C97E5E37D82C5F;
 constexpr std::uint64_t kSetMaxWantedLevel = 0x11DC91E6D75B42D3;
+constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440;
+constexpr std::uint64_t kGetWaypointCoords = 0x3C0878C4D64CF2F8;
+constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
+constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
+
+struct alignas(16) NativeVector3 {
+    float x{};
+    float y{};
+    float z{};
+    float reserved{};
+};
+static_assert(sizeof(NativeVector3) == 16 && alignof(NativeVector3) == 16);
 
 std::atomic<bool> g_invincibility_enabled{};
 std::atomic<bool> g_invincibility_request_pending{};
@@ -187,6 +200,88 @@ bool set_max_wanted_level(int level) {
         return false;
     }
     g_status.store("Maximum wanted level queued for the game script thread.",
+        std::memory_order_release);
+    return true;
+}
+
+bool waypoint_teleport_available() noexcept {
+    return native_invoker::ready() &&
+        native_invoker::find_handler(kIsWaypointActive) &&
+        native_invoker::find_handler(kGetWaypointCoords) &&
+        native_invoker::find_handler(kGetPlayerPed) &&
+        native_invoker::find_handler(kGetEntityCoords) &&
+        native_invoker::find_handler(kSetEntityCoords);
+}
+
+bool teleport_to_waypoint() {
+    if (!waypoint_teleport_available()) {
+        g_status.store("Waypoint teleport Native handlers are unavailable.",
+            std::memory_order_release);
+        return false;
+    }
+    if (g_player_action_pending.exchange(true, std::memory_order_acq_rel)) {
+        g_status.store("A player Native action is already pending.", std::memory_order_release);
+        return false;
+    }
+    if (!native_invoker::queue([] {
+        if (!native_invoker::invoke<bool>(kIsWaypointActive)) {
+            g_status.store("Set a waypoint on the map first.", std::memory_order_release);
+            gta6master_log::write("Waypoint teleport skipped: no active map waypoint.");
+            g_player_action_pending.store(false, std::memory_order_release);
+            return;
+        }
+
+        const auto waypoint = native_invoker::invoke<NativeVector3>(kGetWaypointCoords);
+        if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) ||
+            !std::isfinite(waypoint.z) || (waypoint.x == 0.0f && waypoint.y == 0.0f)) {
+            g_status.store("The active waypoint has no usable coordinates.",
+                std::memory_order_release);
+            gta6master_log::write("Waypoint teleport skipped: waypoint coordinates are invalid.");
+            g_player_action_pending.store(false, std::memory_order_release);
+            return;
+        }
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(
+            kGetPlayerPed, std::int32_t{0});
+        if (!ped.IsValid()) {
+            g_status.store("Local player is not ready.", std::memory_order_release);
+            gta6master_log::write("Waypoint teleport failed: local player Ped is invalid.");
+            g_player_action_pending.store(false, std::memory_order_release);
+            return;
+        }
+
+        const auto before = native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true);
+        native_invoker::invoke<void>(kSetEntityCoords, ped, waypoint,
+            false, false, false, 0.0f);
+        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true);
+
+        char message[320]{};
+        sprintf_s(message,
+            "Waypoint teleport requested. target=(%.3f, %.3f, %.3f), before=(%.3f, %.3f, %.3f), after=(%.3f, %.3f, %.3f).",
+            waypoint.x, waypoint.y, waypoint.z,
+            before.x, before.y, before.z,
+            after.x, after.y, after.z);
+        gta6master_log::write(message);
+
+        const auto distance = [](const NativeVector3& left, const NativeVector3& right) {
+            const auto x = left.x - right.x;
+            const auto y = left.y - right.y;
+            const auto z = left.z - right.z;
+            return std::sqrt(x * x + y * y + z * z);
+        };
+        if (distance(after, waypoint) < 5.0f && distance(before, after) > 1.0f) {
+            g_status.store("Waypoint teleport verified by the coordinate readback.",
+                std::memory_order_release);
+        } else {
+            g_status.store("Position Native returned. Check Logs for coordinate readback.",
+                std::memory_order_release);
+        }
+        g_player_action_pending.store(false, std::memory_order_release);
+    })) {
+        g_player_action_pending.store(false, std::memory_order_release);
+        g_status.store("The game script action queue is unavailable.", std::memory_order_release);
+        return false;
+    }
+    g_status.store("Waypoint teleport queued for the game script thread.",
         std::memory_order_release);
     return true;
 }

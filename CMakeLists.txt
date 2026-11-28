@@ -96,6 +96,7 @@ install(TARGETS gta6master_app gta6master_cli gta6master_module RUNTIME DESTINAT
 install(FILES README.md README.zh-CN.md LICENSE DESTINATION .)
 install(FILES examples/quick_actions.lua DESTINATION examples)
 install(FILES examples/native_invoke.lua DESTINATION examples)
+install(FILES examples/position_probe.lua DESTINATION examples)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
 install(FILES LICENSE-Lua-5.4.txt DESTINATION .)

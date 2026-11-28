@@ -25,8 +25,8 @@ The CLI provides the same operations.
 
 - **Session** displays the game process ID and the log file path.
 - **Logs** shows recent runtime messages.
-- **Player** provides invincibility, stamina restoration, clearing the wanted level, and setting the maximum wanted level. Native calls run on the game's script thread.
-- **Scripts** loads local Lua files that can add custom tabs and call game Natives. [Quick actions example](examples/quick_actions.lua)
+- **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Native calls run on the game's script thread.
+- **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
 - The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
 
 ## Lua scripting
@@ -95,7 +95,7 @@ New-Item -ItemType Directory -Force build/gta6master-distribution
 Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
-Copy-Item build/gta6master-release/examples/native_invoke.lua build/gta6master-distribution/examples
+Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 

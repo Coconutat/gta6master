@@ -28,8 +28,8 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 
 - **Session** 页面显示真正承载游戏的进程 PID。
 - **Logs** 页面显示最近运行日志，**Session** 页面显示日志文件路径。
-- **Player** 页面提供本地角色无敌、恢复体力、清除通缉等级和设置最高通缉等级，Native 请求在游戏脚本线程执行。
-- **Scripts** 页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。示例位于发行包 `examples/quick_actions.lua`。
+- **Player** 页面提供本地角色无敌、恢复体力、清除通缉等级、设置最高通缉等级和传送到地图标点，Native 请求在游戏脚本线程执行。
+- **Scripts** 页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
 
 Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **Scripts** 页面点 **Reload scripts**。
@@ -90,7 +90,7 @@ New-Item -ItemType Directory -Force build/gta6master-distribution
 Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
-Copy-Item build/gta6master-release/examples/native_invoke.lua build/gta6master-distribution/examples
+Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 
