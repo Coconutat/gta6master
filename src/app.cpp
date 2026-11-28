@@ -286,7 +286,13 @@ private:
                 ImGui::BeginDisabled(!game_features::wanted_level_available());
                 if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
                 ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 5);
+                ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 6);
+                ImGui::BeginDisabled(!game_features::wanted_level_available());
+                if (ImGui::Button(text(Text::SetWantedLevel))) {
+                    game_features::set_wanted_level(wanted_level_);
+                }
+                ImGui::EndDisabled();
+                ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
                 ImGui::BeginDisabled(!game_features::wanted_level_available());
                 if (ImGui::Button(text(Text::ApplyWantedLevel))) {
                     game_features::set_max_wanted_level(max_wanted_level_);
@@ -353,6 +359,7 @@ private:
 
     HINSTANCE instance_;
     HWND window_{};
+    int wanted_level_{};
     int max_wanted_level_{5};
     std::int64_t cash_amount_{999999};
     bool class_registered_{};

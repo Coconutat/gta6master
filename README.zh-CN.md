@@ -8,6 +8,8 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 
 ## 运行
 
+发行包附带「使用说明.txt」，包含各个按钮的操作步骤、语言切换、更新和常见问题。[使用说明](使用说明.txt)
+
 按平时的方式启动 VIctory 并进入单机剧情，打开 `gta6master.exe`。
 
 窗口会自动列出 VIctory 进程。选中游戏窗口，点 **注入 DLL**。回到游戏按 **Insert** 打开菜单。可以拖动顶部标题区域移动窗口。再按 **Insert** 或 **Esc** 关闭。
@@ -38,6 +40,7 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 - **日志**页面显示最近运行日志，**会话**页面显示日志文件路径。
 - **玩家**页面提供本地角色无敌、恢复体力、清除通缉等级、设置最高通缉等级和传送到地图标点。乘坐载具时传送整辆载具，步行时传送玩家。Native 请求在游戏脚本线程执行。
 - **设置现金**位于**玩家**页面。输入大于或等于零的整数，点击**设置现金**，将当前角色的现金余额设为该金额。操作在游戏脚本线程中查找当前库存里的现金条目，写入后读取确认。失败原因会显示在状态栏和日志中。
+- **设置通缉等级**位于**玩家**页面，选择 0 到 6 后点击按钮，在游戏脚本线程调用 `SET_PLAYER_WANTED_LEVEL` 应用所选等级。
 - **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
 
@@ -85,6 +88,8 @@ Native runtime 按 PE 时间戳和映像大小识别 Scarlett `1.0.2.1`，验证
 无敌、恢复体力和通缉等级 Native hash 均在本机 Xbox 映像的 `.text` 中唯一命中。公开数据库的 `confirmed` 标记来自其对应平台，Xbox 上的实际效果仍需逐项验证。无敌已在当前游戏构建中启用。恢复体力和通缉操作调用 `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`、`SET_PLAYER_WANTED_LEVEL(ped, 0)` 与 `SET_MAX_WANTED_LEVEL(level)`。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
 
 ## 构建
+
+GitHub Actions 会在推送到 `main`、向 `main` 提交 PR 或手动运行时构建 Windows x64 Release。进入仓库的 **Actions → Windows build**，打开成功的运行，在 **Artifacts** 中下载 **GTAVI-Master-windows-x64**，解压即可取得程序 ZIP。包内包含程序、使用说明、Lua 示例和许可证。自动构建使用 `BUILD_TESTING=OFF`。
 
 需要 Visual Studio 2022 的 C/C++ 工作负载和 CMake 3.24+。项目固定使用 Lua 5.4.8，CMake 在构建时静态编译 Lua。
 

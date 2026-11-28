@@ -6,6 +6,8 @@ gta6master is an open-source GTA VI single-player trainer for Windows x64. The c
 
 ## Running the trainer
 
+The archive includes a Chinese quick-start guide covering player controls, language selection, updates, and troubleshooting. [Usage guide](使用说明.txt)
+
 1. Start VIctory and enter Story Mode. Run `gta6master.exe` with `gta6master.dll` in the same folder.
 2. Select the game window and click **Inject DLL**. If you have multiple windows, use the title and PID to select the right one.
 3. Return to the game and press **Insert** to open the menu. Drag the title bar to move it. Press **Insert** or **Esc** to close it.
@@ -35,6 +37,7 @@ The translation catalog stores both languages for each built-in string. Keep for
 - **Logs** shows recent runtime messages.
 - **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Teleport moves the player's current vehicle when occupied and the player when on foot. Native calls run on the game's script thread.
 - **Set cash** on the **Player** tab sets the current player's cash balance to the entered nonnegative integer. The operation resolves the cash item from the current inventory on the game script thread and reads the amount back after writing it. A failure appears in the status and log.
+- **Set wanted level** applies the selected level from 0 to 6 using `SET_PLAYER_WANTED_LEVEL` on the game script thread.
 - **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
 - The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
 
@@ -90,6 +93,8 @@ The tested `game_scarlett_master.exe` has SHA-256 `E95020B2FA4A721DB3DF59FDECF75
 The invincibility, stamina, and wanted-level hashes each matched once in `.text` of the tested Xbox image. Invincibility was verified in-game on this build. Stamina and wanted-level effects still need individual Xbox verification. The player controls call `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`, `SET_PLAYER_WANTED_LEVEL(ped, 0)`, and `SET_MAX_WANTED_LEVEL(level)` for these actions.
 
 ## Building
+
+GitHub Actions builds Windows x64 Release on pushes to `main`, pull requests targeting `main`, and manual runs. Open **Actions → Windows build**, select a successful run, and download **GTAVI-Master-windows-x64** from **Artifacts**. Extract the artifact to get the program ZIP, which includes the programs, usage guide, Lua examples, and licenses. The workflow uses `BUILD_TESTING=OFF`.
 
 Install Visual Studio 2022 with the C++ desktop workload and CMake 3.24 or later. CMake builds Lua 5.4.8 statically. It verifies the dependency archives and uses local copies when present in the repository root.
 

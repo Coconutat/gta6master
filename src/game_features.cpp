@@ -147,6 +147,7 @@ bool queue_player_action(const char* name, Text queued_status, Text success_stat
         g_status.store(Text::PlayerActionAlreadyQueued, std::memory_order_release);
         return false;
     }
+    g_status.store(queued_status, std::memory_order_release);
     if (!native_invoker::queue([name, success_status, action = std::move(action)]() mutable {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(
             kGetPlayerPed, std::int32_t{0});
@@ -170,7 +171,6 @@ bool queue_player_action(const char* name, Text queued_status, Text success_stat
         g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
     }
-    g_status.store(queued_status, std::memory_order_release);
     return true;
 }
 
@@ -270,12 +270,26 @@ bool clear_wanted_level() {
         });
 }
 
+bool set_wanted_level(int level) {
+    if (!native_invoker::ready() || !native_invoker::find_handler(kGetPlayerPed) ||
+        !native_invoker::find_handler(kSetPlayerWantedLevel)) {
+        g_status.store(Text::WantedHandlersUnavailable, std::memory_order_release);
+        return false;
+    }
+    const auto clamped = static_cast<std::int32_t>((std::clamp)(level, 0, 6));
+    return queue_player_action("Set wanted level", Text::WantedSetQueued, Text::WantedSetSent,
+        [clamped](native_invoker::Ped ped) {
+            native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, clamped);
+            gta6master_log::write("Player wanted level requested: " + std::to_string(clamped) + ".");
+        });
+}
+
 bool set_max_wanted_level(int level) {
     if (!native_invoker::ready() || !native_invoker::find_handler(kSetMaxWantedLevel)) {
         g_status.store(Text::MaxWantedHandlerUnavailable, std::memory_order_release);
         return false;
     }
-    const int clamped = (std::clamp)(level, 0, 5);
+    const int clamped = (std::clamp)(level, 0, 6);
     if (!native_invoker::queue([clamped] {
         native_invoker::invoke<void>(kSetMaxWantedLevel, static_cast<std::int32_t>(clamped));
         gta6master_log::write("Maximum wanted level set to " + std::to_string(clamped) + ".");
