@@ -33,7 +33,7 @@ The translation catalog stores both languages for each built-in string. Keep for
 
 - **Session** displays the game process ID and log file path.
 - **Logs** shows recent runtime messages.
-- **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Native calls run on the game's script thread.
+- **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Teleport moves the player's current vehicle when occupied and the player when on foot. Native calls run on the game's script thread.
 - **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
 - The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
 

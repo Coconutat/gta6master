@@ -23,6 +23,7 @@ constexpr std::uint64_t kSetPlayerWantedLevel = 0x88C97E5E37D82C5F;
 constexpr std::uint64_t kSetMaxWantedLevel = 0x11DC91E6D75B42D3;
 constexpr std::uint64_t kIsWaypointActive = 0x3954A11BDFD4E440;
 constexpr std::uint64_t kGetWaypointCoords = 0x3C0878C4D64CF2F8;
+constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FE;
 constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
 constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
 
@@ -202,6 +203,7 @@ bool waypoint_teleport_available() noexcept {
         native_invoker::find_handler(kIsWaypointActive) &&
         native_invoker::find_handler(kGetWaypointCoords) &&
         native_invoker::find_handler(kGetPlayerPed) &&
+        native_invoker::find_handler(kGetVehiclePedIsIn) &&
         native_invoker::find_handler(kGetEntityCoords) &&
         native_invoker::find_handler(kSetEntityCoords);
 }
@@ -215,6 +217,7 @@ bool teleport_to_waypoint() {
         g_status.store(Text::PlayerActionPending, std::memory_order_release);
         return false;
     }
+    g_status.store(Text::WaypointQueued, std::memory_order_release);
     if (!native_invoker::queue([] {
         if (!native_invoker::invoke<bool>(kIsWaypointActive)) {
             g_status.store(Text::WaypointRequired, std::memory_order_release);
@@ -240,14 +243,19 @@ bool teleport_to_waypoint() {
             return;
         }
 
-        const auto before = native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true);
-        native_invoker::invoke<void>(kSetEntityCoords, ped, waypoint,
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(
+            kGetVehiclePedIsIn, ped, /*includeLast=*/false);
+        const bool in_vehicle = vehicle.IsValid();
+        const auto entity = in_vehicle ? vehicle : ped;
+        const auto before = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+        native_invoker::invoke<void>(kSetEntityCoords, entity, waypoint,
             false, false, false, 0.0f);
-        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, ped, true);
+        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
 
         char message[320]{};
         sprintf_s(message,
-            "Waypoint teleport requested. target=(%.3f, %.3f, %.3f), before=(%.3f, %.3f, %.3f), after=(%.3f, %.3f, %.3f).",
+            "Waypoint teleport requested for %s. target=(%.3f, %.3f, %.3f), before=(%.3f, %.3f, %.3f), after=(%.3f, %.3f, %.3f).",
+            in_vehicle ? "vehicle" : "player",
             waypoint.x, waypoint.y, waypoint.z,
             before.x, before.y, before.z,
             after.x, after.y, after.z);
@@ -270,7 +278,6 @@ bool teleport_to_waypoint() {
         g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
     }
-    g_status.store(Text::WaypointQueued, std::memory_order_release);
     return true;
 }
 
