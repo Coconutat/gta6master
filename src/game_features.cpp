@@ -2,13 +2,18 @@
 
 #include "logger.hpp"
 #include "native_invoker.hpp"
+#include "process_memory.hpp"
+
+#include <Windows.h>
 
 #include <atomic>
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstdint>
 #include <functional>
+#include <limits>
 #include <string>
 
 namespace game_features {
@@ -27,6 +32,33 @@ constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FE;
 constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
 constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
 
+// Scarlett RVAs from the supplied SetCash implementation.
+constexpr std::uintptr_t kGetLocalPlayerInventory = 0x02EDE700;
+constexpr std::uintptr_t kGetInventoryItemDef = 0x03338D40;
+constexpr std::uintptr_t kInventoryForEachItemCollection = 0x02EB7360;
+constexpr std::uintptr_t kInventoryFindFirstItemCallback = 0x02EB7310;
+constexpr std::uint32_t kCashItemHash = 0x96F2DE61;
+constexpr std::uint32_t kCurrencyCashHash = 0x7C407083;
+
+struct InventoryItem {
+    std::uint8_t padding[0x18];
+    std::int64_t quantity;
+};
+static_assert(offsetof(InventoryItem, quantity) == 0x18);
+
+struct alignas(16) FindItemCallback {
+    InventoryItem** result;
+    std::uint32_t key_filter;
+    std::uint32_t name_hash;
+    std::uint8_t padding[0x40];
+    bool (*invoke)(FindItemCallback*, void*, std::uint32_t);
+};
+static_assert(offsetof(FindItemCallback, result) == 0x00);
+static_assert(offsetof(FindItemCallback, key_filter) == 0x08);
+static_assert(offsetof(FindItemCallback, name_hash) == 0x0C);
+static_assert(offsetof(FindItemCallback, invoke) == 0x50);
+static_assert(alignof(FindItemCallback) == 16);
+
 struct alignas(16) NativeVector3 {
     float x{};
     float y{};
@@ -39,6 +71,64 @@ std::atomic<bool> g_invincibility_enabled{};
 std::atomic<bool> g_invincibility_request_pending{};
 std::atomic<bool> g_player_action_pending{};
 std::atomic<Text> g_status{Text::RuntimeStarting};
+
+bool cash_functions_available(std::uintptr_t base) noexcept {
+    if (!base) return false;
+    for (const auto rva : {kGetLocalPlayerInventory, kGetInventoryItemDef,
+                          kInventoryForEachItemCollection, kInventoryFindFirstItemCallback}) {
+        MEMORY_BASIC_INFORMATION region{};
+        if (!VirtualQuery(reinterpret_cast<const void*>(base + rva), &region, sizeof(region)) ||
+            region.State != MEM_COMMIT || region.AllocationBase != reinterpret_cast<void*>(base) ||
+            (region.Protect & (PAGE_GUARD | PAGE_NOACCESS)) != 0 ||
+            (region.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ |
+                              PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY)) == 0) {
+            return false;
+        }
+    }
+    return true;
+}
+
+const char* apply_cash(std::uintptr_t base, std::int64_t amount,
+                       std::int64_t& previous, std::int64_t& actual) noexcept {
+#if defined(_MSC_VER)
+    __try {
+#endif
+        const auto get_inventory = reinterpret_cast<void* (*)()>(base + kGetLocalPlayerInventory);
+        const auto get_item_definition = reinterpret_cast<const void* (*)(std::uint32_t)>(
+            base + kGetInventoryItemDef);
+        const auto for_each_collection = reinterpret_cast<void (*)(void*, const void*, FindItemCallback*)>(
+            base + kInventoryForEachItemCollection);
+        void* inventory = get_inventory();
+        if (!inventory) return "the local player's inventory is not ready";
+        const void* definition = get_item_definition(kCashItemHash);
+        if (!definition) return "the cash item definition was not found";
+
+        InventoryItem* cash{};
+        FindItemCallback find{};
+        find.result = &cash;
+        find.name_hash = kCurrencyCashHash;
+        find.invoke = reinterpret_cast<decltype(find.invoke)>(base + kInventoryFindFirstItemCallback);
+        for_each_collection(inventory, definition, &find);
+        if (!cash) return "the cash item was not found in the local inventory";
+
+        const auto address = reinterpret_cast<std::uintptr_t>(cash);
+        if (address > std::numeric_limits<std::uintptr_t>::max() - offsetof(InventoryItem, quantity)) {
+            return "the cash item address is invalid";
+        }
+        const auto quantity_address = address + offsetof(InventoryItem, quantity);
+        if (const auto error = process_memory::read(quantity_address,
+                {reinterpret_cast<char*>(&previous), sizeof(previous)})) return error;
+        if (const auto error = process_memory::write(quantity_address,
+                {reinterpret_cast<const char*>(&amount), sizeof(amount)})) return error;
+        if (const auto error = process_memory::read(quantity_address,
+                {reinterpret_cast<char*>(&actual), sizeof(actual)})) return error;
+        return actual == amount ? nullptr : "cash readback did not match the requested amount";
+#if defined(_MSC_VER)
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return "the game inventory lookup raised an exception";
+    }
+#endif
+}
 
 bool invincibility_handlers_available() noexcept {
     return native_invoker::ready() &&
@@ -273,6 +363,46 @@ bool teleport_to_waypoint() {
             g_status.store(Text::WaypointCheckLogs, std::memory_order_release);
         }
         g_player_action_pending.store(false, std::memory_order_release);
+    })) {
+        g_player_action_pending.store(false, std::memory_order_release);
+        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
+        return false;
+    }
+    return true;
+}
+
+bool cash_available() noexcept {
+    return native_invoker::ready() && cash_functions_available(native_invoker::game_image_base());
+}
+
+bool set_cash(std::int64_t amount) {
+    if (amount < 0) {
+        g_status.store(Text::CashInvalidAmount, std::memory_order_release);
+        return false;
+    }
+    if (!cash_available()) {
+        g_status.store(Text::CashUnavailable, std::memory_order_release);
+        return false;
+    }
+    if (g_player_action_pending.exchange(true, std::memory_order_acq_rel)) {
+        g_status.store(Text::PlayerActionPending, std::memory_order_release);
+        return false;
+    }
+    g_status.store(Text::CashQueued, std::memory_order_release);
+    if (!native_invoker::queue([amount] {
+        const auto base = native_invoker::game_image_base();
+        std::int64_t previous{};
+        std::int64_t actual{};
+        const char* error = cash_functions_available(base)
+            ? apply_cash(base, amount, previous, actual) : "cash functions are unavailable";
+        g_status.store(error ? Text::CashFailed : Text::CashUpdated, std::memory_order_release);
+        g_player_action_pending.store(false, std::memory_order_release);
+        if (error) {
+            gta6master_log::write(std::string("Set cash failed: ") + error);
+        } else {
+            gta6master_log::write("Cash updated. previous=" + std::to_string(previous) +
+                ", requested=" + std::to_string(amount) + ", readback=" + std::to_string(actual));
+        }
     })) {
         g_player_action_pending.store(false, std::memory_order_release);
         g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);

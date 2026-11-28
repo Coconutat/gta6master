@@ -298,6 +298,12 @@ private:
                     game_features::teleport_to_waypoint();
                 }
                 ImGui::EndDisabled();
+                ImGui::Spacing();
+                ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+                ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
+                ImGui::BeginDisabled(!game_features::cash_available());
+                if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
+                ImGui::EndDisabled();
                 ImGui::TextDisabled("%s", text(game_features::status()));
                 const auto runtime_status = utf8(native_invoker::status());
                 ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
@@ -348,6 +354,7 @@ private:
     HINSTANCE instance_;
     HWND window_{};
     int max_wanted_level_{5};
+    std::int64_t cash_amount_{999999};
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};

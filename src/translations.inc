@@ -41,6 +41,8 @@ MESSAGE(ClearWantedLevel, "Clear wanted level###clear_wanted_level", "清除通�
 MESSAGE(MaxWantedLevel, "Maximum wanted level###max_wanted_level", "最高通缉等级###max_wanted_level")
 MESSAGE(ApplyWantedLevel, "Apply wanted-level cap###apply_wanted_level", "应用通缉等级上限###apply_wanted_level")
 MESSAGE(TeleportToWaypoint, "Teleport to map waypoint###teleport", "传送到地图标点###teleport")
+MESSAGE(CashAmount, "Cash amount###cash_amount", "现金金额###cash_amount")
+MESSAGE(SetCash, "Set cash###set_cash", "设置现金###set_cash")
 MESSAGE(NativeRuntime, "Native runtime  %s", "Native 运行时  %s")
 MESSAGE(LogFile, "Log file", "日志文件")
 
@@ -79,3 +81,8 @@ MESSAGE(WaypointInvalid, "The active waypoint has no usable coordinates.", "当�
 MESSAGE(WaypointVerified, "Waypoint teleport verified by the coordinate readback.", "已通过读取坐标确认传送到标点。")
 MESSAGE(WaypointCheckLogs, "Position Native returned. Check Logs for coordinate readback.", "位置 Native 调用已返回，可在日志中查看读取到的坐标。")
 MESSAGE(WaypointQueued, "Waypoint teleport queued for the game script thread.", "标点传送请求已加入游戏脚本队列。")
+MESSAGE(CashInvalidAmount, "Enter a cash amount of zero or greater.", "请输入大于或等于零的现金金额。")
+MESSAGE(CashUnavailable, "Cash editing is unavailable for the current game runtime.", "当前游戏运行时无法设置现金。")
+MESSAGE(CashQueued, "Cash update queued for the game script thread.", "设置现金请求已加入游戏脚本队列。")
+MESSAGE(CashUpdated, "Cash updated and readback verified.", "现金已更新并通过读取确认。")
+MESSAGE(CashFailed, "Cash update failed. Check Logs for details.", "设置现金失败，请在日志中查看详情。")
