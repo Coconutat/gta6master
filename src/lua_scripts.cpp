@@ -1310,23 +1310,25 @@ void shutdown() {
     g_initialized = false;
 }
 
-void draw_manager_tab() {
+void draw_manager_tab(i18n::Language language) {
+    using i18n::Text;
+    const auto text = [language](Text key) { return i18n::utf8(language, key); };
     std::lock_guard lock(g_scripts_mutex);
     if (!g_initialized) {
-        ImGui::TextDisabled("Lua runtime is unavailable.");
+        ImGui::TextDisabled("%s", text(Text::LuaUnavailable));
         return;
     }
     const auto directory = path_utf8(g_script_directory);
-    ImGui::TextWrapped("Scripts are loaded from %s", directory.c_str());
-    if (ImGui::Button("Reload scripts")) load_all_scripts();
+    ImGui::TextWrapped(text(Text::ScriptsDirectory), directory.c_str());
+    if (ImGui::Button(text(Text::ReloadScripts))) load_all_scripts();
     ImGui::Separator();
-    if (g_scripts.empty()) ImGui::TextDisabled("No .lua files found.");
+    if (g_scripts.empty()) ImGui::TextDisabled("%s", text(Text::NoLuaFiles));
     for (auto& script : g_scripts) {
         ImGui::PushID(script->name.c_str());
         ImGui::Checkbox(script->name.c_str(), &script->enabled);
         ImGui::SameLine();
         if (!script->error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.42f, 0.38f, 1.0f), "%s", script->error.c_str());
-        else ImGui::TextDisabled("%s", script->enabled ? "Loaded" : "Disabled");
+        else ImGui::TextDisabled("%s", text(script->enabled ? Text::Loaded : Text::ScriptDisabled));
         ImGui::PopID();
     }
 }

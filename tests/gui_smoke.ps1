@@ -27,7 +27,6 @@ public static class LoaderGuiSmoke {
         public IntPtr ColumnFormats;
         public int GroupIndex;
     }
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls,string title);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr GetDlgItem(IntPtr parent,int id);
     [DllImport("user32.dll")] public static extern IntPtr SendMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr hwnd,uint message,IntPtr wparam,IntPtr lparam);
@@ -132,9 +131,10 @@ try {
 
     $guiProcess = Start-Process -FilePath $GuiLoader -PassThru
     Wait-Until {
-        [LoaderGuiSmoke]::FindWindow('gta6master.Loader','gta6master') -ne [IntPtr]::Zero
+        $guiProcess.Refresh()
+        $guiProcess.MainWindowHandle -ne [IntPtr]::Zero
     } 'The GUI loader window did not start.'
-    $guiWindow = [LoaderGuiSmoke]::FindWindow('gta6master.Loader','gta6master')
+    $guiWindow = $guiProcess.MainWindowHandle
 
     $list = [LoaderGuiSmoke]::GetDlgItem($guiWindow,100)
     Wait-Until {

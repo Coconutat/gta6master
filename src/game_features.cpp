@@ -14,6 +14,8 @@
 namespace game_features {
 namespace {
 
+using i18n::Text;
+
 constexpr std::uint64_t kGetPlayerPed = 0x2DFE46C8D8A0DAA1;
 constexpr std::uint64_t kSetEntityInvincible = 0x3BD903475A3C78C9;
 constexpr std::uint64_t kSetPedStaminaFullFraction = 0x76405DE098A97F2F;
@@ -35,7 +37,7 @@ static_assert(sizeof(NativeVector3) == 16 && alignof(NativeVector3) == 16);
 std::atomic<bool> g_invincibility_enabled{};
 std::atomic<bool> g_invincibility_request_pending{};
 std::atomic<bool> g_player_action_pending{};
-std::atomic<const char*> g_status{"Native runtime is starting."};
+std::atomic<Text> g_status{Text::RuntimeStarting};
 
 bool invincibility_handlers_available() noexcept {
     return native_invoker::ready() &&
@@ -43,15 +45,15 @@ bool invincibility_handlers_available() noexcept {
         native_invoker::find_handler(kSetEntityInvincible);
 }
 
-bool queue_player_action(const char* name, const char* queued_status, const char* success_status,
+bool queue_player_action(const char* name, Text queued_status, Text success_status,
                          std::function<void(native_invoker::Ped)> action) {
     if (!native_invoker::ready() || !native_invoker::find_handler(kGetPlayerPed)) {
-        g_status.store("Player Native handlers are unavailable.", std::memory_order_release);
+        g_status.store(Text::PlayerHandlersUnavailable, std::memory_order_release);
         return false;
     }
     bool expected = false;
     if (!g_player_action_pending.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        g_status.store("Another player action is already queued.", std::memory_order_release);
+        g_status.store(Text::PlayerActionAlreadyQueued, std::memory_order_release);
         return false;
     }
     if (!native_invoker::queue([name, success_status, action = std::move(action)]() mutable {
@@ -59,7 +61,7 @@ bool queue_player_action(const char* name, const char* queued_status, const char
             kGetPlayerPed, std::int32_t{0});
         if (!ped.IsValid()) {
             gta6master_log::write(std::string(name) + " failed: GET_PLAYER_PED(0) returned an invalid GUID.");
-            g_status.store("Local player is not ready.", std::memory_order_release);
+            g_status.store(Text::LocalPlayerNotReady, std::memory_order_release);
             g_player_action_pending.store(false, std::memory_order_release);
             return;
         }
@@ -74,7 +76,7 @@ bool queue_player_action(const char* name, const char* queued_status, const char
         g_player_action_pending.store(false, std::memory_order_release);
     })) {
         g_player_action_pending.store(false, std::memory_order_release);
-        g_status.store("The game script action queue is unavailable.", std::memory_order_release);
+        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
     }
     g_status.store(queued_status, std::memory_order_release);
@@ -93,8 +95,7 @@ bool invincibility_enabled() noexcept {
 
 bool toggle_invincibility() {
     if (!invincibility_handlers_available()) {
-        g_status.store("The invincibility Native handlers are unavailable.",
-            std::memory_order_release);
+        g_status.store(Text::InvincibilityHandlersUnavailable, std::memory_order_release);
         gta6master_log::write("Invincibility rejected: one or more Native handlers are unavailable.");
         return false;
     }
@@ -102,7 +103,7 @@ bool toggle_invincibility() {
     bool expected = false;
     if (!g_invincibility_request_pending.compare_exchange_strong(
             expected, true, std::memory_order_acq_rel)) {
-        g_status.store("An invincibility request is already queued.", std::memory_order_release);
+        g_status.store(Text::InvincibilityAlreadyQueued, std::memory_order_release);
         return false;
     }
 
@@ -112,8 +113,7 @@ bool toggle_invincibility() {
             kGetPlayerPed, std::int32_t{0});
         if (!ped.IsValid()) {
             gta6master_log::write("Invincibility failed: GET_PLAYER_PED(0) returned an invalid GUID.");
-            g_status.store("Local player is not ready. The request was not applied.",
-                std::memory_order_release);
+            g_status.store(Text::InvincibilityPlayerNotReady, std::memory_order_release);
             g_invincibility_request_pending.store(false, std::memory_order_release);
             return;
         }
@@ -121,8 +121,7 @@ bool toggle_invincibility() {
         native_invoker::invoke<void>(kSetEntityInvincible, ped, enabled);
         g_invincibility_enabled.store(enabled, std::memory_order_release);
         g_invincibility_request_pending.store(false, std::memory_order_release);
-        g_status.store(enabled ? "Invincibility enabled for player index 0."
-                               : "Invincibility disabled for player index 0.",
+        g_status.store(enabled ? Text::InvincibilityEnabled : Text::InvincibilityDisabled,
             std::memory_order_release);
 
         char message[176]{};
@@ -135,13 +134,12 @@ bool toggle_invincibility() {
         gta6master_log::write(message);
     })) {
         g_invincibility_request_pending.store(false, std::memory_order_release);
-        g_status.store("The invincibility request could not be queued.", std::memory_order_release);
+        g_status.store(Text::InvincibilityQueueFailed, std::memory_order_release);
         gta6master_log::write("Invincibility request rejected: the script-thread queue is unavailable.");
         return false;
     }
 
-    g_status.store(enabled ? "Enabling invincibility on the game script thread."
-                           : "Disabling invincibility on the game script thread.",
+    g_status.store(enabled ? Text::InvincibilityEnabling : Text::InvincibilityDisabling,
         std::memory_order_release);
     return true;
 }
@@ -154,11 +152,10 @@ bool stamina_available() noexcept {
 
 bool restore_stamina() {
     if (!stamina_available()) {
-        g_status.store("The stamina Native handlers are unavailable.", std::memory_order_release);
+        g_status.store(Text::StaminaHandlersUnavailable, std::memory_order_release);
         return false;
     }
-    return queue_player_action("Restore stamina", "Stamina restore queued.",
-        "Stamina restore Native sent for player index 0.",
+    return queue_player_action("Restore stamina", Text::StaminaQueued, Text::StaminaSent,
         [](native_invoker::Ped ped) {
             native_invoker::invoke<void>(kSetPedStaminaFullFraction, ped, 1.0f);
         });
@@ -173,12 +170,10 @@ bool wanted_level_available() noexcept {
 
 bool clear_wanted_level() {
     if (!wanted_level_available()) {
-        g_status.store("The wanted-level Native handlers are unavailable.",
-            std::memory_order_release);
+        g_status.store(Text::WantedHandlersUnavailable, std::memory_order_release);
         return false;
     }
-    return queue_player_action("Clear wanted level", "Wanted level clear queued.",
-        "Wanted-level clear Native sent for player index 0.",
+    return queue_player_action("Clear wanted level", Text::WantedClearQueued, Text::WantedClearSent,
         [](native_invoker::Ped ped) {
             native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
         });
@@ -186,21 +181,19 @@ bool clear_wanted_level() {
 
 bool set_max_wanted_level(int level) {
     if (!native_invoker::ready() || !native_invoker::find_handler(kSetMaxWantedLevel)) {
-        g_status.store("The maximum wanted-level Native handler is unavailable.",
-            std::memory_order_release);
+        g_status.store(Text::MaxWantedHandlerUnavailable, std::memory_order_release);
         return false;
     }
     const int clamped = (std::clamp)(level, 0, 5);
     if (!native_invoker::queue([clamped] {
         native_invoker::invoke<void>(kSetMaxWantedLevel, static_cast<std::int32_t>(clamped));
         gta6master_log::write("Maximum wanted level set to " + std::to_string(clamped) + ".");
-        g_status.store("Maximum wanted level updated.", std::memory_order_release);
+        g_status.store(Text::MaxWantedUpdated, std::memory_order_release);
     })) {
-        g_status.store("The game script action queue is unavailable.", std::memory_order_release);
+        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
     }
-    g_status.store("Maximum wanted level queued for the game script thread.",
-        std::memory_order_release);
+    g_status.store(Text::MaxWantedQueued, std::memory_order_release);
     return true;
 }
 
@@ -215,17 +208,16 @@ bool waypoint_teleport_available() noexcept {
 
 bool teleport_to_waypoint() {
     if (!waypoint_teleport_available()) {
-        g_status.store("Waypoint teleport Native handlers are unavailable.",
-            std::memory_order_release);
+        g_status.store(Text::WaypointHandlersUnavailable, std::memory_order_release);
         return false;
     }
     if (g_player_action_pending.exchange(true, std::memory_order_acq_rel)) {
-        g_status.store("A player Native action is already pending.", std::memory_order_release);
+        g_status.store(Text::PlayerActionPending, std::memory_order_release);
         return false;
     }
     if (!native_invoker::queue([] {
         if (!native_invoker::invoke<bool>(kIsWaypointActive)) {
-            g_status.store("Set a waypoint on the map first.", std::memory_order_release);
+            g_status.store(Text::WaypointRequired, std::memory_order_release);
             gta6master_log::write("Waypoint teleport skipped: no active map waypoint.");
             g_player_action_pending.store(false, std::memory_order_release);
             return;
@@ -234,8 +226,7 @@ bool teleport_to_waypoint() {
         const auto waypoint = native_invoker::invoke<NativeVector3>(kGetWaypointCoords);
         if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) ||
             !std::isfinite(waypoint.z) || (waypoint.x == 0.0f && waypoint.y == 0.0f)) {
-            g_status.store("The active waypoint has no usable coordinates.",
-                std::memory_order_release);
+            g_status.store(Text::WaypointInvalid, std::memory_order_release);
             gta6master_log::write("Waypoint teleport skipped: waypoint coordinates are invalid.");
             g_player_action_pending.store(false, std::memory_order_release);
             return;
@@ -243,7 +234,7 @@ bool teleport_to_waypoint() {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(
             kGetPlayerPed, std::int32_t{0});
         if (!ped.IsValid()) {
-            g_status.store("Local player is not ready.", std::memory_order_release);
+            g_status.store(Text::LocalPlayerNotReady, std::memory_order_release);
             gta6master_log::write("Waypoint teleport failed: local player Ped is invalid.");
             g_player_action_pending.store(false, std::memory_order_release);
             return;
@@ -269,24 +260,21 @@ bool teleport_to_waypoint() {
             return std::sqrt(x * x + y * y + z * z);
         };
         if (distance(after, waypoint) < 5.0f && distance(before, after) > 1.0f) {
-            g_status.store("Waypoint teleport verified by the coordinate readback.",
-                std::memory_order_release);
+            g_status.store(Text::WaypointVerified, std::memory_order_release);
         } else {
-            g_status.store("Position Native returned. Check Logs for coordinate readback.",
-                std::memory_order_release);
+            g_status.store(Text::WaypointCheckLogs, std::memory_order_release);
         }
         g_player_action_pending.store(false, std::memory_order_release);
     })) {
         g_player_action_pending.store(false, std::memory_order_release);
-        g_status.store("The game script action queue is unavailable.", std::memory_order_release);
+        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
     }
-    g_status.store("Waypoint teleport queued for the game script thread.",
-        std::memory_order_release);
+    g_status.store(Text::WaypointQueued, std::memory_order_release);
     return true;
 }
 
-const char* status() noexcept {
+i18n::Text status() noexcept {
     return g_status.load(std::memory_order_acquire);
 }
 

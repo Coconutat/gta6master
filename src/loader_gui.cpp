@@ -1,3 +1,4 @@
+#include "i18n.hpp"
 #include "victory_windows.hpp"
 
 #include <commctrl.h>
@@ -6,12 +7,17 @@
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <format>
 #include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
 
 namespace {
+
+using i18n::Language;
+using i18n::Preference;
+using i18n::Text;
 
 constexpr int ID_TARGETS = 100;
 constexpr int ID_REFRESH = 101;
@@ -20,6 +26,9 @@ constexpr int ID_DETACH = 103;
 constexpr int ID_STATUS = 104;
 constexpr int ID_LOG = 105;
 constexpr int ID_QQ_GROUP = 106;
+constexpr int ID_LANGUAGE_SYSTEM = 107;
+constexpr int ID_LANGUAGE_ENGLISH = 108;
+constexpr int ID_LANGUAGE_CHINESE = 109;
 constexpr UINT TIMER_REFRESH = 1;
 constexpr UINT WM_OPERATION_COMPLETE = WM_APP + 2;
 
@@ -31,7 +40,11 @@ HWND detach_button{};
 HWND status_text{};
 HWND qq_group_text{};
 HWND log_text{};
+HMENU language_menu{};
+Preference preference = Preference::System;
+Language language = Language::English;
 bool busy{};
+bool attaching{};
 std::atomic<bool> closing{};
 std::atomic<bool> operation_finished{};
 std::thread operation_thread;
@@ -44,7 +57,16 @@ struct OperationResult {
 };
 
 OperationResult completed_operation;
+OperationResult last_operation;
 std::mutex operation_mutex;
+
+const wchar_t* text(Text key) {
+    return i18n::wide(language, key);
+}
+
+std::wstring pid_message(Text key, DWORD pid) {
+    return std::vformat(text(key), std::make_wformat_args(pid));
+}
 
 std::wstring module_path() {
     std::wstring path(32768, L'\0');
@@ -163,13 +185,12 @@ void update_selection() {
     const bool loaded = pid && gta6master_loaded(pid);
     EnableWindow(attach_button, pid && !loaded && !busy);
     EnableWindow(detach_button, pid && loaded && !busy);
+    if (busy) return;
     if (!pid) {
-        SetWindowTextW(status_text, L"请选择一个正在运行的 VIctory 游戏窗口。");
-    } else if (loaded) {
-        SetWindowTextW(status_text, (L"PID " + std::to_wstring(pid) +
-            L"：修改器已加载。回到游戏按 Insert 打开菜单。").c_str());
+        SetWindowTextW(status_text, text(Text::SelectTarget));
     } else {
-        SetWindowTextW(status_text, (L"PID " + std::to_wstring(pid) + L"：尚未加载修改器。").c_str());
+        SetWindowTextW(status_text,
+            pid_message(loaded ? Text::SelectedLoaded : Text::SelectedNotLoaded, pid).c_str());
     }
 }
 
@@ -182,7 +203,7 @@ void refresh_targets() {
     int restore_selection = -1;
     for (const auto& target : targets) {
         const auto pid_text = std::to_wstring(target.pid);
-        const auto state_text = gta6master_loaded(target.pid) ? L"已加载" : L"未加载";
+        const auto state_text = text(gta6master_loaded(target.pid) ? Text::Loaded : Text::NotLoaded);
         LVITEMW item{};
         item.mask = LVIF_TEXT | LVIF_PARAM;
         item.iItem = row;
@@ -200,13 +221,8 @@ void refresh_targets() {
             LVIS_SELECTED | LVIS_FOCUSED);
         ListView_EnsureVisible(target_list, restore_selection, FALSE);
     }
-    if (targets.empty()) {
-        update_selection();
-        SetWindowTextW(status_text,
-            L"没有找到 VIctory 窗口。先启动 VIctory 并进入游戏，再点“刷新”。");
-    } else {
-        update_selection();
-    }
+    update_selection();
+    if (targets.empty()) SetWindowTextW(status_text, text(Text::NoTargets));
 }
 
 void begin_operation(bool attach) {
@@ -214,11 +230,12 @@ void begin_operation(bool attach) {
     const DWORD pid = selected_pid();
     if (!pid) return;
     busy = true;
+    attaching = attach;
     operation_finished.store(false);
     EnableWindow(refresh_button, FALSE);
     EnableWindow(attach_button, FALSE);
     EnableWindow(detach_button, FALSE);
-    SetWindowTextW(status_text, attach ? L"正在向所选 VIctory 窗口加载 DLL…" : L"正在卸载修改器…");
+    SetWindowTextW(status_text, text(attach ? Text::Attaching : Text::Detaching));
     operation_thread = std::thread([=] {
         OperationResult result{};
         result.attach = attach;
@@ -234,25 +251,76 @@ void begin_operation(bool attach) {
     });
 }
 
+std::wstring update_log() {
+    if (!last_operation.pid) {
+        SetWindowTextW(log_text, text(Text::AttachPrompt));
+        return {};
+    }
+    const auto heading = last_operation.attach
+        ? (last_operation.succeeded ? Text::AttachSucceeded : Text::AttachFailed)
+        : (last_operation.succeeded ? Text::DetachSucceeded : Text::DetachFailed);
+    auto message = pid_message(heading, last_operation.pid);
+    if (!last_operation.details.empty()) message += L"\r\n" + last_operation.details;
+    SetWindowTextW(log_text, message.c_str());
+    return message;
+}
+
 void finish_operation() {
     if (!busy || !operation_thread.joinable()) return;
     if (operation_thread.joinable()) operation_thread.join();
     operation_finished.store(false);
-    OperationResult result;
     {
         std::lock_guard lock(operation_mutex);
-        result = completed_operation;
+        last_operation = std::move(completed_operation);
     }
     busy = false;
     EnableWindow(refresh_button, TRUE);
-    const wchar_t* heading = result.attach
-        ? (result.succeeded ? L"注入成功。" : L"注入失败。")
-        : (result.succeeded ? L"卸载成功。" : L"卸载失败。");
-    std::wstring message = std::wstring(heading) + L" PID " + std::to_wstring(result.pid);
-    if (!result.details.empty()) message += L"\r\n" + result.details;
-    SetWindowTextW(log_text, message.c_str());
+    const auto message = update_log();
     refresh_targets();
     SetWindowTextW(status_text, message.c_str());
+}
+
+void set_menu_label(HMENU menu, UINT item, bool by_position, Text key) {
+    MENUITEMINFOW info{};
+    info.cbSize = sizeof(info);
+    info.fMask = MIIM_STRING;
+    info.dwTypeData = const_cast<wchar_t*>(text(key));
+    SetMenuItemInfoW(menu, item, by_position, &info);
+}
+
+void update_language_menu() {
+    const auto checked = preference == Preference::System ? ID_LANGUAGE_SYSTEM :
+        preference == Preference::English ? ID_LANGUAGE_ENGLISH : ID_LANGUAGE_CHINESE;
+    CheckMenuRadioItem(language_menu, ID_LANGUAGE_SYSTEM, ID_LANGUAGE_CHINESE, checked, MF_BYCOMMAND);
+    set_menu_label(GetMenu(main_window), 0, true, Text::LanguageMenu);
+    set_menu_label(language_menu, ID_LANGUAGE_SYSTEM, false, Text::FollowSystem);
+    DrawMenuBar(main_window);
+}
+
+void change_language(Preference selected) {
+    if (!i18n::save_preference(selected)) {
+        MessageBoxW(main_window, text(Text::LanguageSaveFailed), text(Text::AppTitle), MB_OK | MB_ICONWARNING);
+        return;
+    }
+    preference = selected;
+    language = i18n::resolve(preference);
+    update_language_menu();
+    SetWindowTextW(refresh_button, text(Text::Refresh));
+    SetWindowTextW(attach_button, text(Text::Attach));
+    SetWindowTextW(detach_button, text(Text::Detach));
+    SetWindowTextW(qq_group_text, text(Text::QqGroup));
+    LVCOLUMNW column{};
+    column.mask = LVCF_TEXT;
+    column.pszText = const_cast<wchar_t*>(text(Text::TargetWindow));
+    ListView_SetColumn(target_list, 1, &column);
+    column.pszText = const_cast<wchar_t*>(text(Text::TargetState));
+    ListView_SetColumn(target_list, 2, &column);
+    update_log();
+    if (busy) {
+        SetWindowTextW(status_text, text(attaching ? Text::Attaching : Text::Detaching));
+    } else {
+        refresh_targets();
+    }
 }
 
 void layout(int width, int height) {
@@ -290,7 +358,7 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, ID_TARGETS);
             ListView_SetExtendedListViewStyle(target_list,
                 LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
-            const wchar_t* headers[] = {L"PID", L"VIctory 窗口", L"状态"};
+            const wchar_t* headers[] = {L"PID", text(Text::TargetWindow), text(Text::TargetState)};
             const int widths[] = {105, 470, 110};
             for (int i = 0; i < 3; ++i) {
                 LVCOLUMNW column{};
@@ -300,18 +368,19 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 column.iSubItem = i;
                 ListView_InsertColumn(target_list, i, &column);
             }
-            refresh_button = control(0, L"BUTTON", L"刷新", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_REFRESH);
-            attach_button = control(0, L"BUTTON", L"注入 DLL", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_ATTACH);
-            detach_button = control(0, L"BUTTON", L"卸载 DLL", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_DETACH);
+            refresh_button = control(0, L"BUTTON", text(Text::Refresh), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_REFRESH);
+            attach_button = control(0, L"BUTTON", text(Text::Attach), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_ATTACH);
+            detach_button = control(0, L"BUTTON", text(Text::Detach), WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, ID_DETACH);
             status_text = control(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE | SS_LEFT, ID_STATUS);
-            qq_group_text = control(0, L"STATIC", L"QQ群 1036204851", WS_CHILD | WS_VISIBLE | SS_LEFT, ID_QQ_GROUP);
-            log_text = control(WS_EX_CLIENTEDGE, L"EDIT", L"选择一个游戏窗口，然后点击“注入 DLL”。",
+            qq_group_text = control(0, L"STATIC", text(Text::QqGroup), WS_CHILD | WS_VISIBLE | SS_LEFT, ID_QQ_GROUP);
+            log_text = control(WS_EX_CLIENTEDGE, L"EDIT", text(Text::AttachPrompt),
                 WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL,
                 ID_LOG);
             const HFONT font = static_cast<HFONT>(GetStockObject(DEFAULT_GUI_FONT));
             for (HWND child : {target_list, refresh_button, attach_button, detach_button, status_text, qq_group_text, log_text}) {
                 SendMessageW(child, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
             }
+            update_language_menu();
             SetTimer(window, TIMER_REFRESH, 2500, nullptr);
             refresh_targets();
             return 0;
@@ -346,6 +415,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                     case ID_REFRESH: refresh_targets(); return 0;
                     case ID_ATTACH: begin_operation(true); return 0;
                     case ID_DETACH: begin_operation(false); return 0;
+                    case ID_LANGUAGE_SYSTEM: change_language(Preference::System); return 0;
+                    case ID_LANGUAGE_ENGLISH: change_language(Preference::English); return 0;
+                    case ID_LANGUAGE_CHINESE: change_language(Preference::SimplifiedChinese); return 0;
                 }
             }
             return 0;
@@ -380,10 +452,26 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     window_class.lpszClassName = L"gta6master.Loader";
     if (!RegisterClassW(&window_class)) return 1;
 
+    preference = i18n::load_preference();
+    language = i18n::resolve(preference);
+    const HMENU menu_bar = CreateMenu();
+    language_menu = CreatePopupMenu();
+    if (!menu_bar || !language_menu ||
+        !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_SYSTEM, text(Text::FollowSystem)) ||
+        !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_ENGLISH, text(Text::English)) ||
+        !AppendMenuW(language_menu, MF_STRING, ID_LANGUAGE_CHINESE, text(Text::SimplifiedChinese)) ||
+        !AppendMenuW(menu_bar, MF_POPUP, reinterpret_cast<UINT_PTR>(language_menu), text(Text::LanguageMenu))) {
+        if (language_menu) DestroyMenu(language_menu);
+        if (menu_bar) DestroyMenu(menu_bar);
+        return 1;
+    }
     main_window = CreateWindowExW(0, window_class.lpszClassName,
-        L"gta6master", WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT, CW_USEDEFAULT, 820, 580, nullptr, nullptr, instance, nullptr);
-    if (!main_window) return 1;
+        text(Text::AppTitle), WS_OVERLAPPEDWINDOW,
+        CW_USEDEFAULT, CW_USEDEFAULT, 820, 580, nullptr, menu_bar, instance, nullptr);
+    if (!main_window) {
+        DestroyMenu(menu_bar);
+        return 1;
+    }
     ShowWindow(main_window, show);
     UpdateWindow(main_window);
     MSG message{};

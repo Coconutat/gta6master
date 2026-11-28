@@ -147,3 +147,9 @@ There is a concrete runtime route from player index 0 to an Entity GUID, and fro
 The active-waypoint handler reads state from a singleton at RVA `0x074FC268`. Its predicate checks a state byte at `+0x2E` or a pointer at `+0x08`. The coordinate getter reads a waypoint object at state `+0xB0`, calls a virtual position accessor at vtable slot `+0x28`, then converts/adds a secondary transform. If that waypoint-object pointer is null, the returned 16-byte Vector3 remains zero. The C++ action rejects non-finite coordinates and the zero X/Y pair to avoid sending a missing waypoint to world origin.
 
 `sub_145872C60` forwards the supplied Entity and Vector3 into the entity transform/update path. The meanings of the final flags and float have not been recovered from a named SDK signature. The C++ Player button supplies `false, false, false, 0.0f`, then reads the player coordinates back and logs target, before, and after values. Treat the feature as an in-game test until the readback confirms that the player moved to the marker.
+
+## Forum references for menu data
+
+Posts #12 and #24 in *GTA VI Reversal, Structs and Offsets* describe protagonist lookups and possible currency categories. Their field meanings and compatibility with the local Scarlett executable still need in-game confirmation.
+
+Posts #20 and #27 describe camera matrices, bones, and a Ped pool. Their compatibility with the local executable is unverified.

@@ -1,5 +1,6 @@
 #include "ipc.hpp"
 #include "game_features.hpp"
+#include "i18n.hpp"
 #include "logger.hpp"
 #include "lua_scripts.hpp"
 #include "native_invoker.hpp"
@@ -21,6 +22,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND, UINT, WPARAM,
 namespace {
 
 using Microsoft::WRL::ComPtr;
+using i18n::Text;
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -96,7 +98,8 @@ public:
         if (dpi_scale_ <= 0) dpi_scale_ = 1.0f;
         width_ = static_cast<int>(620 * dpi_scale_);
         height_ = static_cast<int>(520 * dpi_scale_);
-        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class, L"gta6master",
+        window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class,
+            i18n::wide(language_, Text::AppTitle),
             WS_POPUP, 0, 0, width_, height_, game, nullptr, instance_, nullptr);
         if (!window_) return false;
 
@@ -131,19 +134,21 @@ public:
             windows_directory.data(), static_cast<UINT>(windows_directory.size()));
         if (windows_directory_length > 0 && windows_directory_length < windows_directory.size()) {
             windows_directory.resize(windows_directory_length);
-            const auto font_path = utf8(windows_directory + L"\\Fonts\\msyh.ttc");
             ImFontConfig font_config{};
-            font_config.OversampleH = 2;
-            font_config.OversampleV = 1;
-            if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config,
-                    io.Fonts->GetGlyphRangesChineseSimplifiedCommon())) {
-                gta6master_log::write("Loaded Microsoft YaHei for the menu.");
-            } else {
-                gta6master_log::write("Microsoft YaHei was unavailable. ImGui will use its default font.");
+            font_config.Flags |= ImFontFlags_NoLoadError;
+            for (const auto* file : {L"msyh.ttc", L"simsun.ttc"}) {
+                const auto font_path = utf8(windows_directory + L"\\Fonts\\" + file);
+                if (io.Fonts->AddFontFromFileTTF(font_path.c_str(), 16.0f, &font_config)) {
+                    chinese_font_available_ = true;
+                    gta6master_log::write("Loaded menu font: " + utf8(file));
+                    break;
+                }
             }
-        } else {
-            gta6master_log::write("Windows font directory could not be resolved. ImGui will use its default font.");
         }
+        if (!chinese_font_available_) {
+            gta6master_log::write("No Chinese menu font was found. ImGui will use its default font and English labels.");
+        }
+        refresh_language();
         ImGui::StyleColorsDark();
         auto& style = ImGui::GetStyle();
         style.FontScaleDpi = dpi_scale_;
@@ -208,6 +213,10 @@ public:
     }
 
 private:
+    void refresh_language() {
+        if (chinese_font_available_) language_ = i18n::resolve(i18n::load_preference());
+    }
+
     HRESULT create_device(D3D_DRIVER_TYPE driver, const DXGI_SWAP_CHAIN_DESC& desc) {
         return D3D11CreateDeviceAndSwapChain(nullptr, driver, nullptr, 0, nullptr, 0,
             D3D11_SDK_VERSION, &desc, swap_chain_.ReleaseAndGetAddressOf(),
@@ -227,6 +236,7 @@ private:
             work.top, std::max(work.top, work.bottom - height_));
         SetWindowPos(window_, HWND_TOP, x, y, 0, 0, SWP_NOSIZE | SWP_SHOWWINDOW);
         SetForegroundWindow(window_);
+        refresh_language();
         if (!was_visible) lua_scripts::emit_event("menu.open");
         draw();
     }
@@ -239,6 +249,7 @@ private:
     }
 
     HRESULT draw() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
@@ -248,66 +259,64 @@ private:
             ImGuiWindowFlags_NoSavedSettings;
         ImGui::Begin("gta6master", nullptr, flags);
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.88f, 0.78f, 1.0f, 1.0f));
-        ImGui::TextUnformatted("gta6master");
+        ImGui::TextUnformatted(text(Text::AppTitle));
         ImGui::PopStyleColor();
         ImGui::SameLine();
         ImGui::TextDisabled("  Insert / Esc");
         ImGui::Separator();
         if (ImGui::BeginTabBar("Sections")) {
-            if (ImGui::BeginTabItem("Player")) {
+            if (ImGui::BeginTabItem(text(Text::PlayerTab))) {
                 ImGui::Spacing();
                 const bool invincible = game_features::invincibility_enabled();
-                ImGui::TextUnformatted("Invincibility");
+                ImGui::TextUnformatted(text(Text::Invincibility));
                 ImGui::SameLine();
                 ImGui::TextColored(invincible ? ImVec4(0.38f, 0.88f, 0.56f, 1.0f)
                                               : ImVec4(0.68f, 0.70f, 0.75f, 1.0f),
-                    "%s", invincible ? "ON" : "OFF");
+                    "%s", text(invincible ? Text::On : Text::Off));
                 ImGui::BeginDisabled(!game_features::invincibility_available());
-                if (ImGui::Button(invincible ? "Disable invincibility" : "Enable invincibility")) {
+                if (ImGui::Button(text(invincible ? Text::DisableInvincibility : Text::EnableInvincibility))) {
                     game_features::toggle_invincibility();
                 }
                 ImGui::EndDisabled();
-                ImGui::TextWrapped("Applies SET_ENTITY_INVINCIBLE to player index 0 on the game script thread.");
+                ImGui::TextWrapped("%s", text(Text::InvincibilityHelp));
                 ImGui::Spacing();
                 ImGui::BeginDisabled(!game_features::stamina_available());
-                if (ImGui::Button("Restore stamina")) game_features::restore_stamina();
+                if (ImGui::Button(text(Text::RestoreStamina))) game_features::restore_stamina();
                 ImGui::EndDisabled();
                 ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button("Clear wanted level")) game_features::clear_wanted_level();
+                if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
                 ImGui::EndDisabled();
-                ImGui::SliderInt("Maximum wanted level", &max_wanted_level_, 0, 5);
+                ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 5);
                 ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button("Apply wanted-level cap")) {
+                if (ImGui::Button(text(Text::ApplyWantedLevel))) {
                     game_features::set_max_wanted_level(max_wanted_level_);
                 }
                 ImGui::EndDisabled();
                 ImGui::Spacing();
                 ImGui::BeginDisabled(!game_features::waypoint_teleport_available());
-                if (ImGui::Button("Teleport to map waypoint")) {
+                if (ImGui::Button(text(Text::TeleportToWaypoint))) {
                     game_features::teleport_to_waypoint();
                 }
                 ImGui::EndDisabled();
-                const auto action_status = game_features::status();
-                ImGui::TextDisabled("%s", action_status);
+                ImGui::TextDisabled("%s", text(game_features::status()));
                 const auto runtime_status = utf8(native_invoker::status());
-                ImGui::TextWrapped("Native runtime  %s", runtime_status.c_str());
+                ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Session")) {
+            if (ImGui::BeginTabItem(text(Text::SessionTab))) {
                 ImGui::Spacing();
-                ImGui::TextUnformatted("QQ群 1036204851");
+                ImGui::TextUnformatted(text(Text::QqGroup));
                 ImGui::Text("VIctory PID  %lu", GetCurrentProcessId());
-                ImGui::TextUnformatted("Menu renderer  Direct3D 11");
                 const auto path = gta6master_log::file_path();
                 if (!path.empty()) {
                     ImGui::Spacing();
-                    ImGui::TextUnformatted("Log file");
+                    ImGui::TextUnformatted(text(Text::LogFile));
                     const auto log_path = utf8(path);
                     ImGui::TextWrapped("%s", log_path.c_str());
                 }
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Logs")) {
+            if (ImGui::BeginTabItem(text(Text::LogsTab))) {
                 const auto lines = gta6master_log::recent();
                 ImGui::BeginChild("Log output", ImVec2(0, 0), ImGuiChildFlags_Borders);
                 for (const auto& line : lines) {
@@ -319,8 +328,8 @@ private:
                 ImGui::EndChild();
                 ImGui::EndTabItem();
             }
-            if (ImGui::BeginTabItem("Scripts")) {
-                lua_scripts::draw_manager_tab();
+            if (ImGui::BeginTabItem(text(Text::ScriptsTab))) {
+                lua_scripts::draw_manager_tab(language_);
                 ImGui::EndTabItem();
             }
             lua_scripts::draw_registered_tabs();
@@ -342,6 +351,8 @@ private:
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};
+    bool chinese_font_available_{};
+    i18n::Language language_{i18n::Language::English};
     int width_{};
     int height_{};
     float dpi_scale_{};

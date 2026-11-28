@@ -68,9 +68,12 @@ set_property(TARGET minhook PROPERTY MSVC_RUNTIME_LIBRARY "${CMAKE_MSVC_RUNTIME_
 add_compile_definitions(UNICODE _UNICODE WIN32_LEAN_AND_MEAN NOMINMAX)
 add_compile_options($<$<CXX_COMPILER_ID:MSVC>:/utf-8>)
 
+add_library(gta6master_i18n STATIC src/i18n.cpp)
+target_link_libraries(gta6master_i18n PRIVATE advapi32)
+
 add_executable(gta6master_app WIN32 src/loader_gui.cpp)
 set_target_properties(gta6master_app PROPERTIES OUTPUT_NAME gta6master)
-target_link_libraries(gta6master_app PRIVATE comctl32)
+target_link_libraries(gta6master_app PRIVATE comctl32 gta6master_i18n)
 add_executable(gta6master_cli src/loader.cpp)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
@@ -84,7 +87,7 @@ add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game
 )
 set_target_properties(gta6master_module PROPERTIES OUTPUT_NAME gta6master)
 target_include_directories(gta6master_module PRIVATE "${imgui_SOURCE_DIR}")
-target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54)
+target_link_libraries(gta6master_module PRIVATE d3d11 dxgi dwmapi minhook lua54 gta6master_i18n)
 add_dependencies(gta6master_app gta6master_module)
 add_dependencies(gta6master_cli gta6master_module)
 

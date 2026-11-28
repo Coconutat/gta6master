@@ -1,4 +1,4 @@
-# gta6master
+# GTAVI Master
 
 [English](README.md) | 简体中文
 
@@ -14,7 +14,7 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 
 有多个游戏窗口时，根据列表标题和 PID 选择正确的实例。加载器每 2.5 秒刷新一次，也可以点 **刷新**。
 
-选中已加载的实例并点 **卸载**，VIctory 会继续运行。也可以用同目录的命令行版：
+选中已加载的实例并点 **卸载 DLL**，VIctory 会继续运行。也可以用同目录的命令行版：
 
 ```powershell
 .\gta6master-cli.exe list
@@ -24,15 +24,23 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 
 加载器按 runner 可执行文件名识别 VIctory 窗口。新版本的标题即使显示为 `Americas | VIctory` 也能被找到。若使用改名的 runner，加载器会跳过它。
 
+## 界面语言
+
+通过加载器的 **语言**（英文界面为 **Language**）菜单选择 **跟随系统**、**English** 或 **简体中文**。加载器会立即切换，并为当前 Windows 用户保存选择。游戏内菜单在下次按 **Insert** 打开时应用该设置。
+
+**跟随系统**读取 Windows 显示语言，系统语言不受支持时使用英语。如果系统没有微软雅黑和宋体，游戏内菜单也会使用英语。语言设置覆盖内置界面，命令行输出、诊断详情和 Lua 脚本文案沿用各自的语言。
+
+内置文案集中在翻译表中，每条文案包含中英文翻译。修改翻译时需保持格式占位符和 `###` 后的 ImGui 控件标识一致。[翻译表](src/translations.inc)
+
 ## 当前功能
 
-- **Session** 页面显示真正承载游戏的进程 PID。
-- **Logs** 页面显示最近运行日志，**Session** 页面显示日志文件路径。
-- **Player** 页面提供本地角色无敌、恢复体力、清除通缉等级、设置最高通缉等级和传送到地图标点，Native 请求在游戏脚本线程执行。
-- **Scripts** 页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
+- **会话**页面显示游戏进程 PID。
+- **日志**页面显示最近运行日志，**会话**页面显示日志文件路径。
+- **玩家**页面提供本地角色无敌、恢复体力、清除通缉等级、设置最高通缉等级和传送到地图标点，Native 请求在游戏脚本线程执行。
+- **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
 
-Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **Scripts** 页面点 **Reload scripts**。
+Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **脚本**页面点 **重新加载脚本**。
 
 ```lua
 gta6master.register_tab("我的菜单", function(ui)

@@ -1,4 +1,4 @@
-# gta6master
+# GTAVI Master
 
 English | [简体中文](README.zh-CN.md)
 
@@ -7,11 +7,11 @@ gta6master is an open-source GTA VI single-player trainer for Windows x64. The c
 ## Running the trainer
 
 1. Start VIctory and enter Story Mode. Run `gta6master.exe` with `gta6master.dll` in the same folder.
-2. Select the game window and click **注入 DLL** (Inject DLL). If you have multiple windows, use the title and PID to select the right one.
+2. Select the game window and click **Inject DLL**. If you have multiple windows, use the title and PID to select the right one.
 3. Return to the game and press **Insert** to open the menu. Drag the title bar to move it. Press **Insert** or **Esc** to close it.
-4. To unload the trainer while VIctory keeps running, select the loaded instance and click **卸载 DLL** (Unload DLL).
+4. To unload the trainer while VIctory keeps running, select the loaded instance and click **Unload DLL**.
 
-The loader refreshes every 2.5 seconds. Click **刷新** (Refresh) to update the list immediately. The loader identifies VIctory by the runner executable name, so window titles such as `Americas | VIctory` work with the expected executable name.
+The loader refreshes every 2.5 seconds. Click **Refresh** to update the list immediately. The loader identifies VIctory by the runner executable name, so window titles such as `Americas | VIctory` work with the expected executable name.
 
 The CLI provides the same operations.
 
@@ -21,9 +21,17 @@ The CLI provides the same operations.
 .\gta6master-cli.exe detach <PID>
 ```
 
+## Interface language
+
+In the loader, use **Language** (中文界面为 **语言**) to select **System default**, **English**, or **简体中文**. The loader updates immediately and saves the selection for your Windows account. The in-game menu applies it the next time you open the menu with **Insert**.
+
+**System default** follows the Windows display language and falls back to English for unsupported languages. The in-game menu also falls back to English if neither Microsoft YaHei nor SimSun is available. The language setting covers the built-in interface. Command-line output, diagnostic details, and Lua script text appear in their original language.
+
+The translation catalog stores both languages for each built-in string. Keep format placeholders and the ImGui identifier after `###` consistent across translations. [Translation catalog](src/translations.inc)
+
 ## Features
 
-- **Session** displays the game process ID and the log file path.
+- **Session** displays the game process ID and log file path.
 - **Logs** shows recent runtime messages.
 - **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Native calls run on the game's script thread.
 - **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
