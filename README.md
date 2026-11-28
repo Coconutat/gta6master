@@ -1,18 +1,19 @@
 # gta6master
 
-GTA VI 单机修改器项目。
+English | [简体中文](README.zh-CN.md)
 
-gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.exe`，它会将同目录的 `gta6master.dll` 加载到可见游戏窗口所属的 VIctory runner。菜单由 DLL 内独立的 Win32/D3D11 窗口绘制，不修改 VIctory 源码，也不替换 VIctory 的 F1/F3 面板。
+gta6master is an open-source GTA VI single-player trainer for Windows x64. The current Native runtime targets Scarlett `1.0.2.1` under VIctory. The loader attaches the accompanying `gta6master.dll` to the VIctory runner that owns the selected game window. The trainer draws its menu in a separate Win32/D3D11 window alongside VIctory's F1 and F3 panels.
 
-## 运行
+## Running the trainer
 
-按平时的方式启动 VIctory 并进入单机剧情，打开 `gta6master.exe`。
+1. Start VIctory and enter Story Mode. Run `gta6master.exe` with `gta6master.dll` in the same folder.
+2. Select the game window and click **注入 DLL** (Inject DLL). If you have multiple windows, use the title and PID to select the right one.
+3. Return to the game and press **Insert** to open the menu. Drag the title bar to move it. Press **Insert** or **Esc** to close it.
+4. To unload the trainer while VIctory keeps running, select the loaded instance and click **卸载 DLL** (Unload DLL).
 
-窗口会自动列出 VIctory 进程。选中游戏窗口，点 **注入 DLL**。回到游戏按 **Insert** 打开菜单。可以拖动顶部标题区域移动窗口。再按 **Insert** 或 **Esc** 关闭。
+The loader refreshes every 2.5 seconds. Click **刷新** (Refresh) to update the list immediately. The loader identifies VIctory by the runner executable name, so window titles such as `Americas | VIctory` work with the expected executable name.
 
-有多个游戏窗口时，根据列表标题和 PID 选择正确的实例。加载器每 2.5 秒刷新一次，也可以点 **刷新**。
-
-选中已加载的实例并点 **卸载**，VIctory 会继续运行。也可以用同目录的命令行版：
+The CLI provides the same operations.
 
 ```powershell
 .\gta6master-cli.exe list
@@ -20,38 +21,42 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 .\gta6master-cli.exe detach <PID>
 ```
 
-加载器按 runner 可执行文件名识别 VIctory 窗口。新版本的标题即使显示为 `Americas | VIctory` 也能被找到。若使用改名的 runner，加载器会跳过它。
+## Features
 
-## 当前功能
+- **Session** displays the game process ID and the log file path.
+- **Logs** shows recent runtime messages.
+- **Player** provides invincibility, stamina restoration, clearing the wanted level, and setting the maximum wanted level. Native calls run on the game's script thread.
+- **Scripts** loads local Lua files that can add custom tabs and call game Natives. [Quick actions example](examples/quick_actions.lua)
+- The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
 
-- **Session** 页面显示真正承载游戏的进程 PID。
-- **Logs** 页面显示最近运行日志，**Session** 页面显示日志文件路径。
-- **Player** 页面提供本地角色无敌、恢复体力、清除通缉等级和设置最高通缉等级，Native 请求在游戏脚本线程执行。
-- **Scripts** 页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。示例位于发行包 `examples/quick_actions.lua`。
-- DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
+## Lua scripting
 
-Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **Scripts** 页面点 **Reload scripts**。
+Place Lua 5.4 source files in `%LOCALAPPDATA%\gta6master\scripts`, then select **Reload scripts** on the **Scripts** tab. Each `.lua` file can register one or more tabs. Script errors appear in the log and disable the affected script.
 
 ```lua
-gta6master.register_tab("我的菜单", function(ui)
-    ui.text("单机脚本示例")
-    if ui.button("写入日志") then
-        gta6master.log("菜单按钮已点击")
+gta6master.register_tab("My menu", function(ui)
+    ui.text("Single-player script example")
+    if ui.button("Write to log") then
+        gta6master.log("Menu button clicked")
     end
 end)
 ```
 
-目前脚本控件 API 包含 `ui.text`、`ui.button`、`ui.checkbox`、`ui.slider_int` 和 `ui.separator`。周期任务通过 `gta6master.on_tick(interval_ms, callback)` 注册，间隔范围为 16 到 60000 毫秒，即使菜单隐藏也会运行。`gta6master.on_event(name, callback)` 支持 `menu.open` 和 `menu.close`，回调收到事件名参数。
+Available controls are `ui.text`, `ui.button`, `ui.checkbox`, `ui.slider_int`, and `ui.separator`. Use `gta6master.on_tick(interval_ms, callback)` for tasks that run every 16 to 60,000 milliseconds, including while the menu is hidden. Use `gta6master.on_event(name, callback)` for `menu.open` and `menu.close`. The event callback receives the event name.
 
-`gta6master.native.invoke(hash, signature, args, callback)` 接受 Lua 整数、十进制字符串或 `0x` 十六进制字符串作为 64 位 Native hash。签名由脚本指定，例如 `{ args = { "ped", "bool" }, returns = "void" }` 对应 `{ ped, true }`。支持 `bool`、`int8/uint8`、`int16/uint16`、`int32/uint32`、`int64/uint64`、`float`、`double`、`pointer`、`string`、`guid`、`ped`、`entity` 和 `vector3`。整数指针地址可用 Lua 整数或十六进制字符串传入。字符串参数按 NUL 结尾缓冲区地址传递，字符串返回签名按指针地址整数返回。GUID、Ped 和 Entity 的参数与回调结果均使用 `{ low, high }` 数组，下标 `1` 和 `2` 分别存放低位和高位的 64 位 Lua 整数。Vector3 使用含三个数字的数组表。每个调用最多占用 32 个 Native 参数槽。
+### Native calls
 
-成功入队返回 `true, request_id`。参数、签名或运行时检查失败时返回 `nil, error`。异步执行后的回调收到 `true, result`、`true`（`void` 返回）或 `false, error`。完整示例见 `examples/native_invoke.lua`。脚本错误会写入日志并停用对应脚本。脚本以 Lua 5.4 源码加载。
+`gta6master.native.invoke(hash, signature, args, callback)` accepts a 64-bit hash as a Lua integer, a decimal string, or a hexadecimal string with a `0x` prefix. The script provides the signature. For example, `{ args = { "ped", "bool" }, returns = "void" }` describes arguments of the form `{ ped, true }`.
 
-### Lua 内存接口
+Supported types are `bool`, `int8/uint8`, `int16/uint16`, `int32/uint32`, `int64/uint64`, `float`, `double`, `pointer`, `string`, `guid`, `ped`, `entity`, and `vector3`. Pass pointer addresses as Lua integers or hexadecimal strings. The host passes string arguments as pointers to NUL-terminated buffers and returns `string` results as integer addresses. GUID, Ped, and Entity values use the array `{ low, high }` in both arguments and results. Indices `1` and `2` contain the low and high 64-bit Lua integers. Vector3 values use a three-number array. Each call can use up to 32 Native argument slots.
 
-`gta6master.memory` 提供以下异步接口。提交成功返回 `true, request_id`，提交失败返回 `nil, error`。执行失败时回调收到 `false, error`。
+Queueing returns `true, request_id` on success or `nil, error` on failure. After execution the callback receives `true, result`, `true` for a `void` return, or `false, error`. [Native call example](examples/native_invoke.lua)
 
-| 接口 | 成功回调 |
+### Memory API
+
+`gta6master.memory` provides asynchronous operations. Submission returns `true, request_id` or `nil, error`. An execution error reaches the callback as `false, error`.
+
+| Function | Success callback |
 | --- | --- |
 | `find_pattern(module, section, pattern, callback)` | `callback(true, address)` |
 | `read(address, type, callback)` | `callback(true, value)` |
@@ -59,23 +64,25 @@ end)
 | `read(address, "bytes", length, callback)` | `callback(true, data)` |
 | `write(address, "bytes", data, callback)` | `callback(true)` |
 
-`find_pattern` 在一个 PE 节的可读区域内查找唯一匹配。模块可以是 `"game"`（已识别的游戏映像）、`"self"`（当前进程的主程序）或已加载模块的文件名。节名示例为 `".text"`，特征示例为 `"48 8B ?? 89"`，其中每个 `??` 匹配一个字节。特征最多 256 字节，零匹配和多重匹配会分别报错。
+`find_pattern` looks for a unique match in the readable regions of one PE section. Select `"game"` for the detected game image, `"self"` for the process's main executable, or provide the file name of a loaded module. For example, use `".text"` as the section and `"48 8B ?? 89"` as the pattern. Each `??` matches one byte. Patterns support up to 256 bytes. Zero matches and multiple matches produce separate errors.
 
-地址使用非零 Lua 整数、十进制字符串或 `0x` 字符串。类型支持 `bool`、`int8/uint8`、`int16/uint16`、`int32/uint32`、`int64/uint64`、`float`、`double` 和 `pointer`。`bool` 占一个字节，`pointer` 占八个字节。高位为 1 的 `uint64` 值在 Lua 中用带符号整数保留原始位。原始字节以可包含 NUL 的 Lua 字符串表示，单次访问 1 到 65536 字节。写入目标须为可写的非执行页面。
+Pass addresses as nonzero Lua integers, decimal strings, or hexadecimal strings with a `0x` prefix. Read and write support `bool`, `int8/uint8`, `int16/uint16`, `int32/uint32`, `int64/uint64`, `float`, `double`, and `pointer`. A `bool` occupies one byte and a pointer occupies eight bytes. Lua represents a `uint64` with its highest bit set as a signed integer with the same bit pattern. Raw transfers support 1 to 65,536 bytes in a Lua string, including embedded NUL bytes. Writes require writable, non-executable pages.
 
-扫描在单独的后台线程执行。所有读写请求在内存工作线程按提交顺序执行，回调由 Lua 调度器执行。扫描、读写和 Native 队列各自调度，可以在完成回调里提交下一步。游戏可能同时修改这些数据，多字段读取结果可能来自不同更新时刻。重载会取消旧脚本尚未开始的内存请求并丢弃旧回调，已经开始的写入可能完成。
+Pattern scans run on a dedicated worker. A separate memory worker processes reads and writes in submission order, and the Lua scheduler delivers the callbacks. Scans, memory transfers, and Native calls use separate queues. Chain dependent operations in their completion callbacks. The game can update the same data concurrently, so reads of several fields can reflect different game updates. Reloading scripts cancels their queued memory requests and drops their old callbacks. A write already in progress can still finish.
 
-日志文件保存在 `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`。Native handler 扫描、签名校验、hook 安装、玩家 Native 探测、请求队列和卸载状态都会记录。写文件由 DLL 的日志线程完成，游戏脚本更新点只投递一条内存日志。
+## Runtime and diagnostics
 
-Native runtime 按 PE 时间戳和映像大小识别 Scarlett `1.0.2.1`，验证 Native stub 与脚本更新签名后才安装 MinHook。Native handler 从映像的 Exception Directory 动态解析。任务队列直接从已 hook 的游戏脚本更新函数消费，避免 TLS 线程指针访问。
+Logs are stored at `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. They include Native handler discovery, signature validation, hook installation, player Native checks, queueing, and unload status. A DLL logging thread writes to disk.
 
-本机 `game_scarlett_master.exe` 的 SHA-256 为 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`。SDK Dump 中保存结构字段 `CPlayerPedSaveStructure::fHealth` 的偏移不是运行时玩家生命地址。当前生命读取尚未完成，直接调用未验证的内部组件曾导致 VIctory 退出，因此没有加入这版功能。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
+The Native runtime identifies Scarlett `1.0.2.1` using the PE timestamp and image size. It validates the Native stubs and script-update signatures before installing the MinHook hook. It resolves Native handlers from the PE exception directory and drains the Native queue from the hooked script-update function.
 
-无敌、恢复体力和通缉等级 Native hash 均在本机 Xbox 映像的 `.text` 中唯一命中。公开数据库的 `confirmed` 标记来自其对应平台，Xbox 上的实际效果仍需逐项验证。无敌已在当前游戏构建中启用。恢复体力和通缉操作调用 `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`、`SET_PLAYER_WANTED_LEVEL(ped, 0)` 与 `SET_MAX_WANTED_LEVEL(level)`。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
+The tested `game_scarlett_master.exe` has SHA-256 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`. Runtime health reading remains unfinished. Direct calls to unverified internal components previously caused VIctory to exit. [ScriptHookVI Native notes](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native database](https://github.com/OnlyMoisties/gta6-native-db)
 
-## 构建
+The invincibility, stamina, and wanted-level hashes each matched once in `.text` of the tested Xbox image. Invincibility was verified in-game on this build. Stamina and wanted-level effects still need individual Xbox verification. The player controls call `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`, `SET_PLAYER_WANTED_LEVEL(ped, 0)`, and `SET_MAX_WANTED_LEVEL(level)` for these actions.
 
-需要 Visual Studio 2022 的 C/C++ 工作负载和 CMake 3.24+。项目固定使用 Lua 5.4.8，源码归档位于项目根目录并在构建时静态编译：
+## Building
+
+Install Visual Studio 2022 with the C++ desktop workload and CMake 3.24 or later. CMake builds Lua 5.4.8 statically. It verifies the dependency archives and uses local copies when present in the repository root.
 
 ```powershell
 cmake -S . -B build -G "Visual Studio 17 2022" -A x64
@@ -85,13 +92,13 @@ cmake -S . -B build/gta6master-package-build -G "Visual Studio 17 2022" -A x64 -
 cmake --build build/gta6master-package-build --config Release --parallel
 cmake --install build/gta6master-package-build --config Release --prefix build/gta6master-release
 New-Item -ItemType Directory -Force build/gta6master-distribution
-Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
+Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/native_invoke.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 
-Dear ImGui 使用固定版本 `v1.92.6`，MinHook 使用固定版本 `v1.3.4`。下载归档 SHA-256 会在配置时校验。若根目录提供 `imgui-v1.92.6.tar.gz` 和 `minhook-v1.3.4.tar.gz` 则使用本地归档。发行包附带两个依赖的许可证。
+The ZIP contains the MIT project license and the licenses for Dear ImGui v1.92.6, MinHook v1.3.4, and Lua 5.4.8. [Project license](LICENSE)
 
-CTest 使用独立的 Win32 测试宿主，验证注入、启动日志、菜单初始隐藏、标题拖动命中区域、控件区域、窗口显示与关闭、卸载日志和重新加载。Insert/Esc 需要在真实桌面中游戏获得焦点时验证。实机已验证加载器识别正确 runner、DLL 能进入本机游戏进程，文件日志包含 6818 个 Native handler 与 hook 初始化记录，VIctory 持续响应。
+CTest uses a standalone Win32 host to exercise loading, startup logging, menu visibility, title-bar dragging, control hit testing, unloading, reloading, and the Lua memory API. Test **Insert** and **Esc** with the actual game window focused. In-game testing confirmed that the loader found the correct runner, the DLL loaded, the log recorded 6,818 Native handlers and hook initialization, and VIctory remained responsive.
