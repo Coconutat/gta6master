@@ -489,17 +489,47 @@ private:
             if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
                 ImGui::Spacing();
                 ImGui::SeparatorText(text(Text::SpawnVehicleSection));
-                ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
-                if (ImGui::BeginCombo(text(Text::SpawnModel), text(vehicle_spawn::preset_name(spawn_preset_)))) {
-                    for (std::size_t i = 0; i < vehicle_spawn::preset_count(); ++i)
-                        if (ImGui::Selectable(text(vehicle_spawn::preset_name(i)), spawn_preset_ == i)) spawn_preset_ = i;
+                if (ImGui::BeginCombo(text(Text::SpawnCategory), spawn_category_ < 0 ? text(Text::SpawnAllCategories) :
+                        text(vehicle_spawn::category_name(static_cast<std::size_t>(spawn_category_))))) {
+                    if (ImGui::Selectable(text(Text::SpawnAllCategories), spawn_category_ < 0)) spawn_category_ = -1;
+                    for (std::size_t i = 0; i < vehicle_spawn::category_count(); ++i)
+                        if (ImGui::Selectable(text(vehicle_spawn::category_name(i)), spawn_category_ == static_cast<int>(i)))
+                            spawn_category_ = static_cast<int>(i);
                     ImGui::EndCombo();
                 }
+                ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
+                const auto matches = [this](std::size_t index) {
+                    return (spawn_category_ < 0 || vehicle_spawn::preset_category(index) == static_cast<std::size_t>(spawn_category_)) &&
+                        vehicle_spawn::preset_matches(index, spawn_search_);
+                };
+                unsigned matching_models{};
+                for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i)
+                    if (matches(i)) ++matching_models;
+                ImGui::TextDisabled(text(Text::SpawnModelCount), matching_models,
+                    static_cast<unsigned>(vehicle_spawn::preset_count() - 1));
+                if (ImGui::BeginCombo(text(Text::SpawnModel), vehicle_spawn::preset_name(spawn_preset_, language_),
+                        ImGuiComboFlags_HeightLarge)) {
+                    if (ImGui::Selectable(text(Text::SpawnCurrentModel), spawn_preset_ == 0)) spawn_preset_ = 0;
+                    ImGui::Separator();
+                    for (std::size_t i = 1; i < vehicle_spawn::preset_count(); ++i) {
+                        if (!matches(i)) continue;
+                        ImGui::PushID(static_cast<int>(i));
+                        if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i)) spawn_preset_ = i;
+                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
+                        if (spawn_preset_ == i) ImGui::SetItemDefaultFocus();
+                        ImGui::PopID();
+                    }
+                    if (!matching_models) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
+                    ImGui::EndCombo();
+                }
+                ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
+                ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
                 ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
                 if (ImGui::Button(text(Text::SpawnVehicle))) vehicle_spawn::spawn(spawn_preset_, spawn_distance_);
                 ImGui::EndDisabled();
                 if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
                 ImGui::TextWrapped("%s", text(Text::SpawnHelp));
+                ImGui::TextWrapped("%s", text(Text::SpawnSpecialHelp));
                 ImGui::Separator();
                 ImGui::BeginDisabled(!game_features::vehicle_repair_available());
                 if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
@@ -615,7 +645,9 @@ private:
     int attribute_ranks_[2][4]{{100, 100, 100, 100}, {100, 100, 100, 100}};
     int criminal_record_[2]{};
     int relationship_points_{50};
-    std::size_t spawn_preset_{1};
+    std::size_t spawn_preset_{};
+    int spawn_category_{-1};
+    char spawn_search_[128]{};
     float spawn_distance_{10.0f};
     float stamina_recharge_{1.0f};
     std::uint32_t selected_weather_{};

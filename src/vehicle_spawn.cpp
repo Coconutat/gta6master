@@ -25,15 +25,32 @@ constexpr std::uint64_t entity_model = 0x6DEF2C9A2589560C, exists = 0xD1F0E9882B
 constexpr std::uint64_t model_valid = 0xF848F103C6D37271, model_vehicle = 0xD21824F5CAB09D98;
 constexpr std::uint64_t model_request = 0x9DB903CF05D701C5, model_loaded = 0x622A2E49ED7C4747;
 constexpr std::uint64_t model_release = 0xD742B065B5269106, collision_request = 0xAF2E76B07C5728E9;
-struct Preset { Text name; std::uint64_t model; };
-// Names and 64-bit model keys from the PS5 kVeh table. Scarlett validates each key before requesting it.
-constexpr Preset presets[]{
-    {Text::SpawnCurrentModel, 0},
-    {Text::SpawnTransgressor, 0x72439F02BA1A9AC3},
-    {Text::SpawnSwamp, 0x1064EA864C37F874},
-    {Text::SpawnAmbulance, 0x4987C27AFC041E6D},
-    {Text::SpawnDigger, 0xC5D7B9CD1CA9D5DE}
+struct Preset {
+    std::uint64_t model;
+    const char* internal_name;
+    const char* display_name;
+    std::size_t category;
 };
+// Source: data/vehicles.tsv. PS5 categories are joined by full model key at import time.
+constexpr Preset presets[]{
+#include "vehicle_catalog.inc"
+};
+constexpr Text categories[]{
+    Text::VehicleClassSuper, Text::VehicleClassSports, Text::VehicleClassSportsClassics,
+    Text::VehicleClassMuscle, Text::VehicleClassCoupes, Text::VehicleClassSedans,
+    Text::VehicleClassCompacts, Text::VehicleClassSUVs, Text::VehicleClassPickups,
+    Text::VehicleClassOffRoad, Text::VehicleClassVans, Text::VehicleClassMotorcycles,
+    Text::VehicleClassCycles, Text::VehicleClassBoats, Text::VehicleClassHelicopters,
+    Text::VehicleClassPlanes, Text::VehicleClassEmergency, Text::VehicleClassMilitary,
+    Text::VehicleClassTrucks, Text::VehicleClassService, Text::VehicleClassIndustrial,
+    Text::VehicleClassUtility, Text::VehicleClassTrailers, Text::VehicleClassTrains,
+    Text::VehicleClassOther
+};
+bool contains(std::string_view value, std::string_view search) noexcept {
+    const auto lower = [](unsigned char ch) { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; };
+    return std::search(value.begin(), value.end(), search.begin(), search.end(),
+        [lower](unsigned char a, unsigned char b) { return lower(a) == lower(b); }) != value.end();
+}
 
 // Scarlett's request extends the PS5 request. See analysis/vehicle-spawn-scarlett.md.
 struct alignas(16) Request {
@@ -165,18 +182,34 @@ bool available() noexcept {
     return executable(0x04ABE250) && executable(0x002A6520);
 }
 bool busy() noexcept { return active.load(); }
-std::size_t preset_count() noexcept { return std::size(presets); }
-Text preset_name(std::size_t index) noexcept {
-    return presets[index < std::size(presets) ? index : 0].name;
+std::size_t preset_count() noexcept { return std::size(presets) + 1; }
+const char* preset_name(std::size_t index, i18n::Language language) noexcept {
+    return index > 0 && index < preset_count() ? presets[index - 1].display_name :
+        i18n::utf8(language, Text::SpawnCurrentModelName);
+}
+const char* preset_internal_name(std::size_t index) noexcept {
+    return index > 0 && index < preset_count() ? presets[index - 1].internal_name : "";
+}
+std::size_t preset_category(std::size_t index) noexcept {
+    return index > 0 && index < preset_count() ? presets[index - 1].category : std::size(categories) - 1;
+}
+bool preset_matches(std::size_t index, std::string_view search) noexcept {
+    if (index == 0 || index >= preset_count()) return false;
+    return search.empty() || contains(presets[index - 1].display_name, search) ||
+        contains(presets[index - 1].internal_name, search);
+}
+std::size_t category_count() noexcept { return std::size(categories); }
+Text category_name(std::size_t category) noexcept {
+    return categories[category < std::size(categories) ? category : std::size(categories) - 1];
 }
 bool spawn(std::size_t preset, float distance) {
-    if (!available() || busy() || preset >= std::size(presets) || !std::isfinite(distance)) return false;
+    if (!available() || busy() || preset >= preset_count() || !std::isfinite(distance)) return false;
     distance = std::clamp(distance, 5.0f, 30.0f);
     return game_features::queue_action(Text::ActionQueued, [preset, distance] {
         if (stopping || busy()) return Text::SpawnBusy;
         const auto ped = invoke<Ped>(get_player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-        auto model = presets[preset].model;
+        auto model = preset ? presets[preset - 1].model : std::uint64_t{};
         if (!model) {
             const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
             if (!vehicle.IsValid()) return Text::VehicleRequired;
