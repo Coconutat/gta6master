@@ -57,6 +57,8 @@ Names, signatures, and confidence below come from the public Native database. Pr
 
 ## Health and position
 
+The health names in the original public database below are superseded by the integer health Native entries recorded in the November 30 audit at the end of this document.
+
 - GET_ENTITY_COORDS, hash 0x6C660BB25792A0F9, is marked confirmed in the source DB and has an extracted Xbox handler at RVA 0x03C09D00. Its database signature is Entity, BOOL returning Vector3. It is a concrete candidate for native.invoke once the Vector3 return layout is verified.
 - The database has SET_ENTITY_HEALTH, hash 0x3F1794613C2B48AB, at Xbox handler RVA 0x04BC75B0. It is marked likely and has signature Entity, float. It does not contain a named GET_ENTITY_HEALTH row. GET_PED_MAX_HEALTH, hash 0x49EC11AA34BD501D at RVA 0x04BCD340, is also marked likely.
 - Classes.hpp declares CPlayerPedSaveStructure.Position at +0x10 and fHealth at +0x24. This is a packed save structure. These member offsets do not establish a live runtime Ped address or show that the same layout is embedded in the runtime entity object.
@@ -153,3 +155,31 @@ The active-waypoint handler reads state from a singleton at RVA `0x074FC268`. It
 Posts #12 and #24 in *GTA VI Reversal, Structs and Offsets* describe protagonist lookups and possible currency categories. Their field meanings and compatibility with the local Scarlett executable still need in-game confirmation.
 
 Posts #20 and #27 describe camera matrices, bones, and a Ped pool. Their compatibility with the local executable is unverified.
+
+## November 30 health, repair, and ammo audit
+
+The supplied Native list was cross-checked with the exception-directory handler map and disassembled against the local Scarlett executable with the SHA-256 recorded above.
+
+| Hash | Xbox handler RVA | Supplied name | Verified stub layout |
+| --- | --- | --- | --- |
+| `0x158C3F087DC97878` | `0x03C09F50` | `GET_ENTITY_HEALTH` | 16-byte Entity argument, signed integer return |
+| `0x17CDB10CB8FF5BE9` | `0x04BCD2C0` | `GET_PED_MAX_HEALTH` | 16-byte Ped argument, signed integer return |
+| `0x742054EA53D89812` | `0x03C13BE0` | `SET_ENTITY_HEALTH` | Entity at +0x00, integer at +0x10, source Entity at +0x18, boolean slots at +0x28 and +0x30, void return |
+| `0x562E51A9867EED7D` | `0x04A93300` | `SET_VEHICLE_FIXED` | 16-byte vehicle Entity argument, void return |
+| `0x543FAA0BF5D54848` | `0x04A8CA20` | `_REFILL_AMMO_IN_CURRENT_PED_WEAPON` | 16-byte Ped argument, boolean return |
+
+The current-health worker at RVA `0x05DAB190` converts the internal float to a signed integer. The maximum-health worker at `0x05E8F380` also returns an integer. The restore action uses that maximum with a zero source Entity and false trailing flags, then reads current health back.
+
+The earlier database names for `0x3F1794613C2B48AB` and `0x49EC11AA34BD501D` are disputed by the supplied list, which labels them `_CHANGE_PED_STAMINA` and `_GET_PED_MAX_STAMINA`. The new health feature uses the integer getter and setter hashes in the table above. Gameplay effects require live confirmation.
+
+## November 30 remaining controls audit
+
+The added controls use argument layouts observed in the same Scarlett image. `SET_VEHICLE_ENGINE_ON` takes a 16-byte vehicle and three booleans, `SET_VEHICLE_DIRT_LEVEL` takes a vehicle and float, and the rotation getter/setter use the same integer rotation order. Uprighting preserves the returned Z rotation and resets X/Y.
+
+`SET_CLOCK_TIME` reads three integers and a boolean. `SET_TIME_SCALE` reads a float, and its worker at RVA `0x03E957B0` writes the requested multiplier to RVA `0x06DD88F4`. The original request is read before the first override and restored through the Native.
+
+`GET_CURR_WEATHER_STATE` takes pointers to two uint32 hashes and a float. `SET_CURR_WEATHER_STATE` takes those two hashes, a float, and a boolean. The hash-to-index lookup at RVA `0x01CD5210` reads the count at `0x0AB45E80` and table pointer at `0x0AB45EB8`, with 0x38-byte records whose first member is the hash. Weather selection uses that runtime table. The worker at `0x02370DB0` writes the freeze flag at RVA `0x0AB461D0`. The prior transition and freeze flag are retained for restoration.
+
+Stamina getters return float values and the multiplier setters read the float after the 16-byte Ped. Infinite ammo Native `0x494358BE0455E1F9` takes a Ped and boolean. Its worker at `0x04AA0800` resolves the Ped using `0x0526E340`, obtains the inventory component with `0x004DD470`, and updates bit 0 at component +0x44E. It also updates bit 11 at weapon component +0x15D4, resolved by `0x052DA260`. Both original flags are recorded, including the case where they differ.
+
+These observations establish the call layouts and the restoration data locations. Gameplay behavior and cleanup on character transitions still require in-game verification.

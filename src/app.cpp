@@ -4,10 +4,14 @@
 #include "logger.hpp"
 #include "lua_scripts.hpp"
 #include "native_invoker.hpp"
+#include "world_features.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
 #include <algorithm>
+#include <cstdio>
+#include <string>
+#include <vector>
 #include <thread>
 #if defined(GTA6MASTER_TESTING)
 #include <atomic>
@@ -248,6 +252,94 @@ private:
         lua_scripts::emit_event("menu.close");
     }
 
+    void draw_map() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto now = GetTickCount64();
+        if (now >= next_location_load_) {
+            location_file_error_ = !saved_locations::load(locations_);
+            next_location_load_ = now + 1000;
+        }
+        ImGui::BeginDisabled(!game_features::waypoint_teleport_available());
+        if (ImGui::Button(text(Text::TeleportToWaypoint))) game_features::teleport_to_waypoint();
+        ImGui::EndDisabled();
+        ImGui::SeparatorText(text(Text::SavedLocations));
+        ImGui::InputText(text(Text::LocationName), location_name_, sizeof(location_name_));
+        ImGui::BeginDisabled(!game_features::location_controls_available());
+        if (ImGui::Button(text(Text::SaveCurrentLocation))) game_features::save_current_location(location_name_);
+        ImGui::EndDisabled();
+        if (location_file_error_) ImGui::TextWrapped("%s", text(Text::LocationFileFailed));
+        if (ImGui::BeginListBox("##locations", ImVec2(-1, 160 * dpi_scale_))) {
+            for (const auto& location : locations_) {
+                if (ImGui::Selectable(location.name.c_str(), selected_location_ == location.name)) {
+                    selected_location_ = location.name;
+                }
+            }
+            ImGui::EndListBox();
+        }
+        const auto selected = std::find_if(locations_.begin(), locations_.end(), [this](const auto& location) {
+            return location.name == selected_location_;
+        });
+        ImGui::BeginDisabled(selected == locations_.end() || !game_features::location_controls_available());
+        if (ImGui::Button(text(Text::TeleportSavedLocation)) && selected != locations_.end()) {
+            game_features::teleport_to_location(*selected);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected == locations_.end());
+        if (ImGui::Button(text(Text::DeleteSavedLocation))) game_features::remove_saved_location(selected_location_);
+        ImGui::EndDisabled();
+    }
+
+    void draw_world() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto now = GetTickCount64();
+        if (now >= next_world_refresh_) {
+            world_features::refresh();
+            next_world_refresh_ = now + 500;
+        }
+        const auto state = world_features::state();
+        if (state && state->hour >= 0 && state->hour < 24 && state->minute >= 0 && state->minute < 60) {
+            ImGui::Text(text(Text::GameClock), state->hour, state->minute);
+        }
+        ImGui::SliderInt(text(Text::ClockHour), &clock_hour_, 0, 23);
+        ImGui::SliderInt(text(Text::ClockMinute), &clock_minute_, 0, 59);
+        ImGui::BeginDisabled(!world_features::clock_available());
+        if (ImGui::Button(text(Text::ApplyClock))) world_features::set_clock(clock_hour_, clock_minute_);
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        ImGui::SliderFloat(text(Text::TimeScale), &time_scale_, 0.1f, 1.0f, "%.2fx");
+        ImGui::BeginDisabled(!world_features::time_scale_available());
+        if (ImGui::Button(text(Text::ApplyTimeScale))) world_features::set_time_scale(time_scale_);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::RestoreTimeScale))) world_features::restore_time_scale();
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        if (state && !state->weather_types.empty()) {
+            if (std::find(state->weather_types.begin(), state->weather_types.end(), selected_weather_) == state->weather_types.end()) {
+                selected_weather_ = state->weather_types.front();
+            }
+            const auto label = [&](std::uint32_t hash) {
+                char buffer[96]{};
+                sprintf_s(buffer, "%s (0x%08X)", text(world_features::weather_name(hash)), hash);
+                return std::string(buffer);
+            };
+            if (ImGui::BeginCombo(text(Text::WeatherType), label(selected_weather_).c_str())) {
+                for (const auto hash : state->weather_types) {
+                    if (ImGui::Selectable(label(hash).c_str(), selected_weather_ == hash)) selected_weather_ = hash;
+                }
+                ImGui::EndCombo();
+            }
+            ImGui::BeginDisabled(!world_features::weather_available());
+            if (ImGui::Button(text(Text::ApplyWeather))) world_features::set_weather(selected_weather_);
+            ImGui::EndDisabled();
+        } else {
+            ImGui::TextWrapped("%s", text(Text::WeatherUnavailable));
+        }
+        ImGui::BeginDisabled(!world_features::weather_available());
+        if (ImGui::Button(text(Text::RestoreWeather))) world_features::restore_weather();
+        ImGui::EndDisabled();
+    }
+
     HRESULT draw() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
@@ -267,6 +359,20 @@ private:
         if (ImGui::BeginTabBar("Sections")) {
             if (ImGui::BeginTabItem(text(Text::PlayerTab))) {
                 ImGui::Spacing();
+                const auto now = GetTickCount64();
+                if (now >= next_health_refresh_) {
+                    game_features::refresh_player_health();
+                    next_health_refresh_ = now + 500;
+                }
+                if (const auto health = game_features::player_health()) {
+                    ImGui::Text(text(Text::PlayerHealth), health->current, health->maximum);
+                    if (health->stamina && health->maximum_stamina) {
+                        ImGui::Text(text(Text::PlayerStamina), *health->stamina, *health->maximum_stamina);
+                    }
+                }
+                ImGui::BeginDisabled(!game_features::health_available());
+                if (ImGui::Button(text(Text::RestoreHealth))) game_features::restore_health();
+                ImGui::EndDisabled();
                 const bool invincible = game_features::invincibility_enabled();
                 ImGui::TextUnformatted(text(Text::Invincibility));
                 ImGui::SameLine();
@@ -283,6 +389,17 @@ private:
                 ImGui::BeginDisabled(!game_features::stamina_available());
                 if (ImGui::Button(text(Text::RestoreStamina))) game_features::restore_stamina();
                 ImGui::EndDisabled();
+                if (ImGui::CollapsingHeader(text(Text::StaminaModifiers))) {
+                    ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
+                    ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
+                    ImGui::BeginDisabled(!game_features::stamina_modifiers_available());
+                    if (ImGui::Button(text(Text::ApplyStaminaModifiers))) {
+                        game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
+                    }
+                    ImGui::SameLine();
+                    if (ImGui::Button(text(Text::RestoreStaminaModifiers))) game_features::reset_stamina_modifiers();
+                    ImGui::EndDisabled();
+                }
                 ImGui::BeginDisabled(!game_features::wanted_level_available());
                 if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
                 ImGui::EndDisabled();
@@ -313,6 +430,43 @@ private:
                 ImGui::TextDisabled("%s", text(game_features::status()));
                 const auto runtime_status = utf8(native_invoker::status());
                 ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
+                ImGui::Spacing();
+                ImGui::BeginDisabled(!game_features::vehicle_repair_available());
+                if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
+                ImGui::EndDisabled();
+                ImGui::BeginDisabled(!game_features::vehicle_controls_available());
+                if (ImGui::Button(text(Text::EngineOn))) game_features::set_vehicle_engine(true);
+                ImGui::SameLine();
+                if (ImGui::Button(text(Text::EngineOff))) game_features::set_vehicle_engine(false);
+                if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
+                if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("%s", text(game_features::status()));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text(Text::WeaponsTab))) {
+                ImGui::Spacing();
+                ImGui::BeginDisabled(!game_features::ammo_refill_available());
+                if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
+                ImGui::EndDisabled();
+                bool infinite_ammo = game_features::infinite_ammo_enabled();
+                ImGui::BeginDisabled(!game_features::infinite_ammo_available());
+                if (ImGui::Checkbox(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("%s", text(game_features::status()));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text(Text::MapTab))) {
+                draw_map();
+                ImGui::TextWrapped("%s", text(game_features::status()));
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text(Text::WorldTab))) {
+                draw_world();
+                ImGui::TextWrapped("%s", text(game_features::status()));
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::SessionTab))) {
@@ -362,6 +516,19 @@ private:
     int wanted_level_{};
     int max_wanted_level_{5};
     std::int64_t cash_amount_{999999};
+    ULONGLONG next_health_refresh_{};
+    ULONGLONG next_world_refresh_{};
+    ULONGLONG next_location_load_{};
+    std::vector<saved_locations::Location> locations_;
+    std::string selected_location_;
+    char location_name_[128]{};
+    bool location_file_error_{};
+    int clock_hour_{12};
+    int clock_minute_{};
+    float time_scale_{1.0f};
+    float stamina_depletion_{1.0f};
+    float stamina_recharge_{1.0f};
+    std::uint32_t selected_weather_{};
     bool class_registered_{};
     bool win32_ready_{};
     bool dx11_ready_{};
@@ -424,6 +591,7 @@ DWORD run_session(HINSTANCE instance) {
     menu.run(game, stop.value);
     lua_scripts::shutdown();
     if (runtime_thread.joinable()) runtime_thread.join();
+    if (!game_features::shutdown()) gta6master_log::write("Timed out restoring temporary trainer settings before unload.");
     gta6master_log::write("gta6master menu session is stopping.");
     const bool stopped = native_invoker::shutdown();
     if (!stopped) gta6master_log::write("Native hook shutdown failed; the DLL remains pinned.");

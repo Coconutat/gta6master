@@ -77,7 +77,7 @@ target_link_libraries(gta6master_app PRIVATE comctl32 gta6master_i18n)
 add_executable(gta6master_cli src/loader.cpp)
 set_target_properties(gta6master_cli PROPERTIES OUTPUT_NAME gta6master-cli)
 add_library(gta6master_module SHARED src/app.cpp src/native_invoker.cpp src/game_features.cpp src/logger.cpp src/lua_scripts.cpp
-    src/process_memory.cpp
+    src/process_memory.cpp src/saved_locations.cpp src/world_features.cpp
     "${imgui_SOURCE_DIR}/imgui.cpp"
     "${imgui_SOURCE_DIR}/imgui_draw.cpp"
     "${imgui_SOURCE_DIR}/imgui_tables.cpp"

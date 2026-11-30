@@ -1,6 +1,7 @@
 #include "native_invoker.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
+#include "game_features.hpp"
 
 #include <Windows.h>
 #include <MinHook.h>
@@ -53,6 +54,7 @@ struct RuntimeState {
 RuntimeState g_runtime;
 std::unordered_map<std::uint64_t, Handler> g_handlers;
 std::mutex g_queue_mutex;
+std::mutex g_execution_mutex;
 std::vector<std::function<void()>> g_queue;
 std::mutex g_status_mutex;
 std::wstring g_status = L"Native runtime is not initialized.";
@@ -348,7 +350,11 @@ void drain_queue() noexcept {
 void hooked_update_all(void* thread_collection) {
     g_active_hook_calls.fetch_add(1, std::memory_order_acq_rel);
     if (g_runtime.original_update_all) g_runtime.original_update_all(thread_collection);
-    if (g_ready.load(std::memory_order_acquire)) drain_queue();
+    if (g_ready.load(std::memory_order_acquire)) {
+        std::lock_guard lock(g_execution_mutex);
+        drain_queue();
+        game_features::tick();
+    }
     g_active_hook_calls.fetch_sub(1, std::memory_order_acq_rel);
 }
 

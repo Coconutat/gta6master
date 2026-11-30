@@ -38,8 +38,16 @@ The translation catalog stores both languages for each built-in string. Keep for
 - **Player** provides invincibility, stamina restoration, clearing the wanted level, setting the maximum wanted level, and teleporting to an active map waypoint. Teleport moves the player's current vehicle when occupied and the player when on foot. Native calls run on the game's script thread.
 - **Set cash** on the **Player** tab sets the current player's cash balance to the entered nonnegative integer. The operation resolves the cash item from the current inventory on the game script thread and reads the amount back after writing it. A failure appears in the status and log.
 - **Set wanted level** applies the selected level from 0 to 6 using `SET_PLAYER_WANTED_LEVEL` on the game script thread.
+- **Health** on the **Player** tab shows the current and maximum health while the tab is open. **Restore health** uses the current maximum and reads health back after applying it.
+- **Vehicle** provides repair, engine start/stop, cleaning, and uprighting while preserving the current heading. Enter the vehicle before using these actions.
+- **Weapons** provides ammo refill for the equipped weapon and an infinite ammo clip switch. The refill action reports the Native's success or failure result.
+- **Stamina multipliers** on **Player** controls depletion and recharge from 0x to 5x. Current stamina is displayed alongside health. Use **Restore original multipliers** to undo the override.
+- **Map** provides waypoint teleportation and named saved locations. Saving the same name updates its position and heading. Select a location to return to it or delete it. Locations are stored at `%LOCALAPPDATA%\gta6master\locations.txt` and shared between trainer sessions.
+- **World** provides hour/minute controls, slow motion from 0.1x to 1x, and weather selection from the game's loaded weather list. Unknown weather types are identified by their hash. Restore buttons return speed and weather to their previous settings.
 - **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
 - The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
+
+Stamina multipliers and the infinite ammo clip follow the current player, including while the menu is hidden. Previous player settings are restored on a character change. Unloading requests restoration of those settings, speed, and weather on the game script thread. A stalled game script thread can prevent cleanup, which is recorded in the log. The added vehicle, map, stamina, ammo, and world actions have been built locally and still need in-game verification on the supported build.
 
 ## Lua scripting
 
@@ -88,7 +96,7 @@ Logs are stored at `%LOCALAPPDATA%\gta6master\logs\gta6master-<PID>.log`. They i
 
 The Native runtime identifies Scarlett `1.0.2.1` using the PE timestamp and image size. It validates the Native stubs and script-update signatures before installing the MinHook hook. It resolves Native handlers from the PE exception directory and drains the Native queue from the hooked script-update function.
 
-The tested `game_scarlett_master.exe` has SHA-256 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`. Runtime health reading remains unfinished. Direct calls to unverified internal components previously caused VIctory to exit. [ScriptHookVI Native notes](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native database](https://github.com/OnlyMoisties/gta6-native-db)
+The local `game_scarlett_master.exe` has SHA-256 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`. The health, vehicle repair, and ammo refill Native argument and return layouts were checked against this executable. Their gameplay effects still need in-game confirmation. Health uses the integer Native getters from the newer supplied Native list. [ScriptHookVI Native notes](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native database](https://github.com/OnlyMoisties/gta6-native-db)
 
 The invincibility, stamina, and wanted-level hashes each matched once in `.text` of the tested Xbox image. Invincibility was verified in-game on this build. Stamina and wanted-level effects still need individual Xbox verification. The player controls call `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`, `SET_PLAYER_WANTED_LEVEL(ped, 0)`, and `SET_MAX_WANTED_LEVEL(level)` for these actions.
 

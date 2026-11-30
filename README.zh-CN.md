@@ -41,8 +41,16 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 - **玩家**页面提供本地角色无敌、恢复体力、清除通缉等级、设置最高通缉等级和传送到地图标点。乘坐载具时传送整辆载具，步行时传送玩家。Native 请求在游戏脚本线程执行。
 - **设置现金**位于**玩家**页面。输入大于或等于零的整数，点击**设置现金**，将当前角色的现金余额设为该金额。操作在游戏脚本线程中查找当前库存里的现金条目，写入后读取确认。失败原因会显示在状态栏和日志中。
 - **设置通缉等级**位于**玩家**页面，选择 0 到 6 后点击按钮，在游戏脚本线程调用 `SET_PLAYER_WANTED_LEVEL` 应用所选等级。
+- **生命值**在**玩家**页面打开时刷新，显示当前生命和最大生命。点击**恢复生命**将生命设为当前上限，并读取确认结果。
+- **载具**页面提供修复、引擎开关、清洁和扶正操作，扶正时保留原朝向。请先进入需要操作的载具。
+- **武器**页面提供补充当前武器弹药和无限弹匣开关，请先装备武器。补弹操作根据 Native 返回值显示结果。
+- **玩家 → 体力倍率**可设置 0 到 5 倍的消耗及恢复倍率，并可恢复原倍率。体力数值与生命值一起刷新。
+- **地图**页面提供标点传送和地点收藏。输入名称保存当前位置及朝向，保存同名地点会更新原记录。选中地点可传送或删除。地点保存在 `%LOCALAPPDATA%\gta6master\locations.txt`，重新加载修改器后仍然保留。
+- **世界**页面可设置小时和分钟、应用 0.1 到 1 倍慢动作，以及选择游戏实际加载的天气。未识别名称的天气通过 hash 区分。速度和天气均提供恢复原设置的按钮。
 - **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
+
+体力倍率和无限弹匣会持续作用于当前角色，菜单隐藏时仍然生效。切换角色会恢复前一角色的原设置。卸载时会在游戏脚本线程恢复这些设置、速度和天气。游戏脚本线程停滞时清理可能无法完成，日志会记录该情况。新增载具、地图、体力、弹药和世界功能已完成本地构建，实际效果仍待在对应游戏构建中确认。
 
 Lua 脚本放在 `%LOCALAPPDATA%\gta6master\scripts`，每个 `.lua` 文件可注册一个或多个页签。保存脚本后，在 **脚本**页面点 **重新加载脚本**。
 
@@ -83,7 +91,7 @@ end)
 
 Native runtime 按 PE 时间戳和映像大小识别 Scarlett `1.0.2.1`，验证 Native stub 与脚本更新签名后才安装 MinHook。Native handler 从映像的 Exception Directory 动态解析。任务队列直接从已 hook 的游戏脚本更新函数消费，避免 TLS 线程指针访问。
 
-本机 `game_scarlett_master.exe` 的 SHA-256 为 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`。SDK Dump 中保存结构字段 `CPlayerPedSaveStructure::fHealth` 的偏移不是运行时玩家生命地址。当前生命读取尚未完成，直接调用未验证的内部组件曾导致 VIctory 退出，因此没有加入这版功能。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
+本机 `game_scarlett_master.exe` 的 SHA-256 为 `E95020B2FA4A721DB3DF59FDECF75621730AC559D8835252F6C3B658D5A08993`。生命读取与恢复、修复载具和补充弹药接口的参数及返回值布局已与此文件核对，实际游戏效果仍待确认。生命功能使用新版 Native 清单中的整数读取接口。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
 
 无敌、恢复体力和通缉等级 Native hash 均在本机 Xbox 映像的 `.text` 中唯一命中。公开数据库的 `confirmed` 标记来自其对应平台，Xbox 上的实际效果仍需逐项验证。无敌已在当前游戏构建中启用。恢复体力和通缉操作调用 `SET_PED_STAMINA_FULL_FRACTION(ped, 1.0)`、`SET_PLAYER_WANTED_LEVEL(ped, 0)` 与 `SET_MAX_WANTED_LEVEL(level)`。[ScriptHookVI Native 适配说明](https://github.com/larpingvibecoder/gta-vi-scripthook/blob/main/docs/natives-database.md) · [GTA VI Native 数据库](https://github.com/OnlyMoisties/gta6-native-db)
 

@@ -3,6 +3,7 @@
 #include "logger.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
+#include "world_features.hpp"
 
 #include <Windows.h>
 
@@ -14,6 +15,8 @@
 #include <cstdint>
 #include <functional>
 #include <limits>
+#include <mutex>
+#include <thread>
 #include <string>
 
 namespace game_features {
@@ -31,6 +34,25 @@ constexpr std::uint64_t kGetWaypointCoords = 0x3C0878C4D64CF2F8;
 constexpr std::uint64_t kGetVehiclePedIsIn = 0xE5D157829F6B52FE;
 constexpr std::uint64_t kGetEntityCoords = 0x6C660BB25792A0F9;
 constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
+constexpr std::uint64_t kGetEntityHealth = 0x158C3F087DC97878;
+constexpr std::uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9;
+constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
+constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
+constexpr std::uint64_t kRefillAmmoInCurrentPedWeapon = 0x543FAA0BF5D54848;
+constexpr std::uint64_t kDoesEntityExist = 0xD1F0E9882BD42914;
+constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EB;
+constexpr std::uint64_t kSetVehicleDirtLevel = 0x116EA2F58A73CB9F;
+constexpr std::uint64_t kGetEntityRotation = 0x3CD34B701F635079;
+constexpr std::uint64_t kSetEntityRotation = 0x0121BBE16337CEB2;
+constexpr std::uint64_t kGetEntityHeading = 0x91D0AAF83DCF226A;
+constexpr std::uint64_t kSetCoordsAndHeading = 0xA3DF0FC3F6E71CA9;
+constexpr std::uint64_t kGetStamina = 0x76C5574A88A5E358;
+constexpr std::uint64_t kGetMaxStamina = 0x49EC11AA34BD501D;
+constexpr std::uint64_t kGetStaminaDepletion = 0xA65F76A47DA0922A;
+constexpr std::uint64_t kGetStaminaRecharge = 0x09CB540F1897814D;
+constexpr std::uint64_t kSetStaminaDepletion = 0x7A276DB410A5C2DD;
+constexpr std::uint64_t kSetStaminaRecharge = 0xC5754B5BCBA36066;
+constexpr std::uint64_t kSetInfiniteAmmo = 0x494358BE0455E1F9;
 
 // Scarlett RVAs from the supplied SetCash implementation.
 constexpr std::uintptr_t kGetLocalPlayerInventory = 0x02EDE700;
@@ -71,6 +93,114 @@ std::atomic<bool> g_invincibility_enabled{};
 std::atomic<bool> g_invincibility_request_pending{};
 std::atomic<bool> g_player_action_pending{};
 std::atomic<Text> g_status{Text::RuntimeStarting};
+std::atomic<bool> g_health_refresh_pending{};
+std::mutex g_health_mutex;
+std::optional<PlayerHealth> g_health;
+ULONGLONG g_health_updated_at{};
+std::atomic<bool> g_infinite_ammo_enabled{};
+std::atomic<bool> g_cleanup_complete{};
+bool g_stopping{};
+
+struct PlayerModifiers {
+    native_invoker::Ped ped{};
+    std::optional<float> depletion;
+    std::optional<float> recharge;
+    std::optional<float> original_depletion;
+    std::optional<float> original_recharge;
+    bool ammo_applied{};
+    bool original_ammo{};
+    std::optional<bool> original_weapon_ammo;
+};
+
+PlayerModifiers g_modifiers;
+
+bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
+    return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
+        return native_invoker::find_handler(hash) != nullptr;
+    });
+}
+
+bool read_original_ammo(native_invoker::Ped ped, bool& enabled, std::optional<bool>& weapon_enabled) noexcept {
+    // The verified setter updates inventory-component byte +0x44E, bit 0.
+#if defined(_MSC_VER)
+    __try {
+#endif
+        const auto base = native_invoker::game_image_base();
+        const auto resolve = reinterpret_cast<void* (*)(const native_invoker::Ped*)>(base + 0x0526E340);
+        const auto inventory_component = reinterpret_cast<void* (*)(std::uint32_t)>(base + 0x004DD470);
+        const auto entity = reinterpret_cast<std::uintptr_t>(resolve(&ped));
+        std::uint32_t id{};
+        if (!entity || process_memory::read(entity + 0x9C, {reinterpret_cast<char*>(&id), sizeof(id)})) return false;
+        const auto component = reinterpret_cast<std::uintptr_t>(inventory_component(id));
+        std::uint8_t flags{};
+        if (!component || process_memory::read(component + 0x44E, {reinterpret_cast<char*>(&flags), sizeof(flags)})) return false;
+        enabled = (flags & 1) != 0;
+        const auto weapon_component = reinterpret_cast<void* (*)(void*)>(base + 0x052DA260);
+        const auto weapon = reinterpret_cast<std::uintptr_t>(weapon_component(reinterpret_cast<void*>(entity)));
+        weapon_enabled.reset();
+        if (weapon) {
+            std::uint32_t weapon_flags{};
+            if (process_memory::read(weapon + 0x15D4,
+                    {reinterpret_cast<char*>(&weapon_flags), sizeof(weapon_flags)})) return false;
+            weapon_enabled = (weapon_flags & (1 << 11)) != 0;
+        }
+        return true;
+#if defined(_MSC_VER)
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#endif
+}
+
+bool restore_weapon_ammo_flag(native_invoker::Ped ped, bool enabled) noexcept {
+#if defined(_MSC_VER)
+    __try {
+#endif
+        const auto base = native_invoker::game_image_base();
+        const auto resolve = reinterpret_cast<void* (*)(const native_invoker::Ped*)>(base + 0x0526E340);
+        const auto get_weapon = reinterpret_cast<void* (*)(void*)>(base + 0x052DA260);
+        void* entity = resolve(&ped);
+        if (!entity) return false;
+        const auto weapon = reinterpret_cast<std::uintptr_t>(get_weapon(entity));
+        std::uint32_t flags{};
+        if (!weapon || process_memory::read(weapon + 0x15D4, {reinterpret_cast<char*>(&flags), sizeof(flags)})) return false;
+        flags = (flags & ~(1u << 11)) | (static_cast<std::uint32_t>(enabled) << 11);
+        return !process_memory::write(weapon + 0x15D4, {reinterpret_cast<const char*>(&flags), sizeof(flags)});
+#if defined(_MSC_VER)
+    } __except(EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#endif
+}
+
+void restore_player_modifiers() {
+    const auto ped = g_modifiers.ped;
+    if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+        if (g_modifiers.original_depletion) {
+            native_invoker::invoke<void>(kSetStaminaDepletion, ped, *g_modifiers.original_depletion);
+        }
+        if (g_modifiers.original_recharge) {
+            native_invoker::invoke<void>(kSetStaminaRecharge, ped, *g_modifiers.original_recharge);
+        }
+        if (g_modifiers.ammo_applied) {
+            native_invoker::invoke<void>(kSetInfiniteAmmo, ped, g_modifiers.original_ammo);
+            if (g_modifiers.original_weapon_ammo && *g_modifiers.original_weapon_ammo != g_modifiers.original_ammo &&
+                !restore_weapon_ammo_flag(ped, *g_modifiers.original_weapon_ammo)) {
+                gta6master_log::write("Could not restore the previous weapon ammo flag.");
+            }
+        }
+    }
+    g_modifiers.original_depletion.reset();
+    g_modifiers.original_recharge.reset();
+    g_modifiers.ammo_applied = false;
+    g_modifiers.original_weapon_ammo.reset();
+}
+
+void update_health(std::optional<PlayerHealth> health) {
+    std::lock_guard lock(g_health_mutex);
+    g_health = health;
+    g_health_updated_at = GetTickCount64();
+}
 
 bool cash_functions_available(std::uintptr_t base) noexcept {
     if (!base) return false;
@@ -136,35 +266,58 @@ bool invincibility_handlers_available() noexcept {
         native_invoker::find_handler(kSetEntityInvincible);
 }
 
-bool queue_player_action(const char* name, Text queued_status, Text success_status,
-                         std::function<void(native_invoker::Ped)> action) {
+bool queue_player_action(const char* name, Text queued_status,
+                         std::function<Text(native_invoker::Ped)> action) {
     if (!native_invoker::ready() || !native_invoker::find_handler(kGetPlayerPed)) {
         g_status.store(Text::PlayerHandlersUnavailable, std::memory_order_release);
         return false;
     }
-    bool expected = false;
-    if (!g_player_action_pending.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) {
-        g_status.store(Text::PlayerActionAlreadyQueued, std::memory_order_release);
-        return false;
-    }
-    g_status.store(queued_status, std::memory_order_release);
-    if (!native_invoker::queue([name, success_status, action = std::move(action)]() mutable {
+    return queue_action(queued_status, [name, action = std::move(action)]() mutable {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(
             kGetPlayerPed, std::int32_t{0});
         if (!ped.IsValid()) {
             gta6master_log::write(std::string(name) + " failed: GET_PLAYER_PED(0) returned an invalid GUID.");
-            g_status.store(Text::LocalPlayerNotReady, std::memory_order_release);
-            g_player_action_pending.store(false, std::memory_order_release);
-            return;
+            return Text::LocalPlayerNotReady;
         }
 
-        action(ped);
+        const auto result = action(ped);
         char message[192]{};
-        sprintf_s(message, "%s queued Native action for player 0, Ped GUID.high=0x%016llX GUID.low=0x%016llX",
+        sprintf_s(message, "%s finished on the game script thread for player 0, Ped GUID.high=0x%016llX GUID.low=0x%016llX",
             name, static_cast<unsigned long long>(ped.High),
             static_cast<unsigned long long>(ped.Low));
         gta6master_log::write(message);
-        g_status.store(success_status, std::memory_order_release);
+        return result;
+    });
+}
+
+bool queue_vehicle_action(Text queued_status, std::function<Text(native_invoker::Entity)> action) {
+    return queue_player_action("Vehicle action", queued_status, [action = std::move(action)](auto ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        return action(vehicle);
+    });
+}
+
+} // namespace
+
+bool queue_action(Text queued_status, std::function<Text()> action) {
+    if (!native_invoker::ready()) {
+        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
+        return false;
+    }
+    if (g_player_action_pending.exchange(true, std::memory_order_acq_rel)) {
+        g_status.store(Text::PlayerActionAlreadyQueued, std::memory_order_release);
+        return false;
+    }
+    g_status.store(queued_status, std::memory_order_release);
+    if (!native_invoker::queue([action = std::move(action)] {
+        try {
+            const auto result = action();
+            g_status.store(result, std::memory_order_release);
+            gta6master_log::write(i18n::utf8(i18n::Language::English, result));
+        } catch (...) {
+            g_status.store(Text::ActionFailed, std::memory_order_release);
+        }
         g_player_action_pending.store(false, std::memory_order_release);
     })) {
         g_player_action_pending.store(false, std::memory_order_release);
@@ -174,7 +327,284 @@ bool queue_player_action(const char* name, Text queued_status, Text success_stat
     return true;
 }
 
-} // namespace
+void tick() {
+    if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
+        !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    if (!(ped == g_modifiers.ped)) {
+        restore_player_modifiers();
+        g_modifiers.ped = ped;
+    }
+    if (!ped.IsValid()) return;
+    if (g_modifiers.depletion) {
+        if (!g_modifiers.original_depletion) {
+            const auto maximum = native_invoker::invoke<float>(kGetMaxStamina, ped);
+            if (!std::isfinite(maximum) || maximum <= 0) return;
+            const auto depletion = native_invoker::invoke<float>(kGetStaminaDepletion, ped);
+            const auto recharge = native_invoker::invoke<float>(kGetStaminaRecharge, ped);
+            if (!std::isfinite(depletion) || !std::isfinite(recharge) || depletion < 0 || recharge < 0) return;
+            g_modifiers.original_depletion = depletion;
+            g_modifiers.original_recharge = recharge;
+        }
+        native_invoker::invoke<void>(kSetStaminaDepletion, ped, *g_modifiers.depletion);
+        native_invoker::invoke<void>(kSetStaminaRecharge, ped, *g_modifiers.recharge);
+    }
+    if (g_infinite_ammo_enabled.load()) {
+        if (!g_modifiers.ammo_applied) {
+            if (!read_original_ammo(ped, g_modifiers.original_ammo, g_modifiers.original_weapon_ammo)) return;
+            g_modifiers.ammo_applied = true;
+        }
+        native_invoker::invoke<void>(kSetInfiniteAmmo, ped, true);
+    }
+}
+
+bool shutdown() {
+    if (!native_invoker::ready()) return true;
+    if (!native_invoker::queue([] {
+        g_stopping = true;
+        restore_player_modifiers();
+        world_features::restore_temporary_settings();
+        g_cleanup_complete.store(true, std::memory_order_release);
+    })) return false;
+    const auto deadline = GetTickCount64() + 3000;
+    while (!g_cleanup_complete.load(std::memory_order_acquire) && GetTickCount64() < deadline) Sleep(10);
+    return g_cleanup_complete.load(std::memory_order_acquire);
+}
+
+bool vehicle_controls_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleEngineOn, kSetVehicleDirtLevel,
+        kGetEntityRotation, kSetEntityRotation});
+}
+
+bool set_vehicle_engine(bool enabled) {
+    if (!vehicle_controls_available()) return false;
+    return queue_vehicle_action(Text::ActionQueued, [enabled](auto vehicle) {
+        native_invoker::invoke<void>(kSetVehicleEngineOn, vehicle, enabled, true, false);
+        return Text::VehicleActionSent;
+    });
+}
+
+bool clean_current_vehicle() {
+    if (!vehicle_controls_available()) return false;
+    return queue_vehicle_action(Text::ActionQueued, [](auto vehicle) {
+        native_invoker::invoke<void>(kSetVehicleDirtLevel, vehicle, 0.0f);
+        return Text::VehicleActionSent;
+    });
+}
+
+bool upright_current_vehicle() {
+    if (!vehicle_controls_available()) return false;
+    return queue_vehicle_action(Text::ActionQueued, [](auto vehicle) {
+        auto rotation = native_invoker::invoke<NativeVector3>(kGetEntityRotation, vehicle, std::int32_t{2});
+        if (!std::isfinite(rotation.z)) return Text::ActionFailed;
+        rotation.x = 0;
+        rotation.y = 0;
+        native_invoker::invoke<void>(kSetEntityRotation, vehicle, rotation, std::int32_t{2}, true);
+        return Text::VehicleActionSent;
+    });
+}
+
+bool location_controls_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kGetEntityCoords, kGetEntityHeading, kSetCoordsAndHeading});
+}
+
+bool save_current_location(std::string name) {
+    if (!location_controls_available()) return false;
+    if (name.empty() || name.find_first_not_of(" \t") == std::string::npos) {
+        g_status.store(Text::LocationNameRequired);
+        return false;
+    }
+    return queue_player_action("Save location", Text::ActionQueued, [name = std::move(name)](auto ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        const auto position = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+        const auto heading = native_invoker::invoke<float>(kGetEntityHeading, entity);
+        return saved_locations::save({name, position.x, position.y, position.z, heading})
+            ? Text::LocationSaved : Text::LocationFileFailed;
+    });
+}
+
+bool teleport_to_location(saved_locations::Location location) {
+    if (!location_controls_available()) return false;
+    return queue_player_action("Teleport to saved location", Text::ActionQueued, [location](auto ped) {
+        if (!std::isfinite(location.x) || !std::isfinite(location.y) || !std::isfinite(location.z) ||
+            !std::isfinite(location.heading)) return Text::ActionFailed;
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        native_invoker::invoke<void>(kSetCoordsAndHeading, entity,
+            NativeVector3{location.x, location.y, location.z}, location.heading, false, std::int32_t{0}, 0.0f);
+        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
+        const auto distance = std::hypot(after.x - location.x, after.y - location.y, after.z - location.z);
+        return distance < 5.0f ? Text::WaypointVerified : Text::WaypointCheckLogs;
+    });
+}
+
+bool remove_saved_location(std::string name) {
+    return queue_action(Text::ActionQueued, [name = std::move(name)] {
+        return saved_locations::remove(name) ? Text::LocationRemoved : Text::LocationFileFailed;
+    });
+}
+
+bool stamina_modifiers_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kGetStamina, kGetMaxStamina,
+        kGetStaminaDepletion, kGetStaminaRecharge, kSetStaminaDepletion, kSetStaminaRecharge});
+}
+
+bool set_stamina_modifiers(float depletion, float recharge) {
+    if (!stamina_modifiers_available() || !std::isfinite(depletion) || !std::isfinite(recharge) ||
+        depletion < 0 || recharge < 0) return false;
+    return queue_player_action("Stamina modifiers", Text::ActionQueued, [depletion, recharge](auto) {
+        g_modifiers.depletion = depletion;
+        g_modifiers.recharge = recharge;
+        tick();
+        return g_modifiers.original_depletion ? Text::ModifiersApplied : Text::ActionFailed;
+    });
+}
+
+bool reset_stamina_modifiers() {
+    if (!stamina_modifiers_available()) return false;
+    return queue_action(Text::ActionQueued, [] {
+        restore_player_modifiers();
+        g_modifiers.depletion.reset();
+        g_modifiers.recharge.reset();
+        tick();
+        return Text::ModifiersRestored;
+    });
+}
+
+bool infinite_ammo_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetInfiniteAmmo});
+}
+
+bool infinite_ammo_enabled() noexcept { return g_infinite_ammo_enabled.load(); }
+
+bool set_infinite_ammo(bool enabled) {
+    if (!infinite_ammo_available()) return false;
+    return queue_action(Text::ActionQueued, [enabled] {
+        restore_player_modifiers();
+        g_infinite_ammo_enabled.store(enabled);
+        tick();
+        if (enabled && !g_modifiers.ammo_applied) {
+            g_infinite_ammo_enabled.store(false);
+            return Text::ActionFailed;
+        }
+        return Text::ModifiersApplied;
+    });
+}
+
+bool health_available() noexcept {
+    return native_invoker::ready() &&
+        native_invoker::find_handler(kGetPlayerPed) &&
+        native_invoker::find_handler(kGetEntityHealth) &&
+        native_invoker::find_handler(kGetPedMaxHealth) &&
+        native_invoker::find_handler(kSetEntityHealth);
+}
+
+void refresh_player_health() {
+    if (!health_available()) {
+        update_health(std::nullopt);
+        return;
+    }
+    if (g_health_refresh_pending.exchange(true, std::memory_order_acq_rel)) return;
+    if (!native_invoker::queue([] {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (ped.IsValid()) {
+            const auto current = native_invoker::invoke<std::int32_t>(kGetEntityHealth, ped);
+            const auto maximum = native_invoker::invoke<std::int32_t>(kGetPedMaxHealth, ped);
+            if (current >= 0 && maximum > 0) {
+                PlayerHealth health{current, maximum};
+                if (stamina_modifiers_available()) {
+                    const auto stamina = native_invoker::invoke<float>(kGetStamina, ped);
+                    const auto maximum_stamina = native_invoker::invoke<float>(kGetMaxStamina, ped);
+                    if (std::isfinite(stamina) && std::isfinite(maximum_stamina) && maximum_stamina > 0) {
+                        health.stamina = stamina;
+                        health.maximum_stamina = maximum_stamina;
+                    }
+                }
+                update_health(health);
+            }
+            else update_health(std::nullopt);
+        } else {
+            update_health(std::nullopt);
+        }
+        g_health_refresh_pending.store(false, std::memory_order_release);
+    })) {
+        update_health(std::nullopt);
+        g_health_refresh_pending.store(false, std::memory_order_release);
+    }
+}
+
+std::optional<PlayerHealth> player_health() {
+    std::lock_guard lock(g_health_mutex);
+    if (!native_invoker::ready() || GetTickCount64() - g_health_updated_at > 2000) return std::nullopt;
+    return g_health;
+}
+
+bool restore_health() {
+    if (!health_available()) {
+        g_status.store(Text::HealthUnavailable, std::memory_order_release);
+        return false;
+    }
+    return queue_player_action("Restore health", Text::HealthQueued, [](native_invoker::Ped ped) {
+        const auto maximum = native_invoker::invoke<std::int32_t>(kGetPedMaxHealth, ped);
+        if (maximum <= 0) {
+            update_health(std::nullopt);
+            gta6master_log::write("Restore health failed: the player's maximum health is unavailable.");
+            return Text::HealthFailed;
+        }
+        const auto before = native_invoker::invoke<std::int32_t>(kGetEntityHealth, ped);
+        native_invoker::invoke<void>(kSetEntityHealth, ped, maximum,
+            native_invoker::Entity{}, false, std::int32_t{0});
+        const auto after = native_invoker::invoke<std::int32_t>(kGetEntityHealth, ped);
+        update_health(PlayerHealth{after, maximum});
+        gta6master_log::write("Restore health readback. before=" + std::to_string(before) +
+            ", maximum=" + std::to_string(maximum) + ", after=" + std::to_string(after));
+        return after >= maximum ? Text::HealthRestored : Text::HealthFailed;
+    });
+}
+
+bool vehicle_repair_available() noexcept {
+    return native_invoker::ready() &&
+        native_invoker::find_handler(kGetPlayerPed) &&
+        native_invoker::find_handler(kGetVehiclePedIsIn) &&
+        native_invoker::find_handler(kSetVehicleFixed);
+}
+
+bool repair_current_vehicle() {
+    if (!vehicle_repair_available()) {
+        g_status.store(Text::VehicleRepairUnavailable, std::memory_order_release);
+        return false;
+    }
+    return queue_player_action("Repair vehicle", Text::VehicleRepairQueued, [](native_invoker::Ped ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(
+            kGetVehiclePedIsIn, ped, /*includeLast=*/false);
+        if (!vehicle.IsValid()) {
+            gta6master_log::write("Repair vehicle skipped: the player has no current vehicle.");
+            return Text::VehicleRequired;
+        }
+        native_invoker::invoke<void>(kSetVehicleFixed, vehicle);
+        return Text::VehicleRepairSent;
+    });
+}
+
+bool ammo_refill_available() noexcept {
+    return native_invoker::ready() &&
+        native_invoker::find_handler(kGetPlayerPed) &&
+        native_invoker::find_handler(kRefillAmmoInCurrentPedWeapon);
+}
+
+bool refill_current_weapon() {
+    if (!ammo_refill_available()) {
+        g_status.store(Text::AmmoRefillUnavailable, std::memory_order_release);
+        return false;
+    }
+    return queue_player_action("Refill current weapon", Text::AmmoRefillQueued, [](native_invoker::Ped ped) {
+        const bool refilled = native_invoker::invoke<bool>(kRefillAmmoInCurrentPedWeapon, ped);
+        gta6master_log::write(refilled ? "Weapon ammo refill returned success."
+                                     : "Weapon ammo refill returned false. Check the equipped weapon.");
+        return refilled ? Text::AmmoRefilled : Text::AmmoRefillFailed;
+    });
+}
 
 bool invincibility_available() noexcept {
     return invincibility_handlers_available();
@@ -246,9 +676,10 @@ bool restore_stamina() {
         g_status.store(Text::StaminaHandlersUnavailable, std::memory_order_release);
         return false;
     }
-    return queue_player_action("Restore stamina", Text::StaminaQueued, Text::StaminaSent,
+    return queue_player_action("Restore stamina", Text::StaminaQueued,
         [](native_invoker::Ped ped) {
             native_invoker::invoke<void>(kSetPedStaminaFullFraction, ped, 1.0f);
+            return Text::StaminaSent;
         });
 }
 
@@ -264,9 +695,10 @@ bool clear_wanted_level() {
         g_status.store(Text::WantedHandlersUnavailable, std::memory_order_release);
         return false;
     }
-    return queue_player_action("Clear wanted level", Text::WantedClearQueued, Text::WantedClearSent,
+    return queue_player_action("Clear wanted level", Text::WantedClearQueued,
         [](native_invoker::Ped ped) {
             native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
+            return Text::WantedClearSent;
         });
 }
 
@@ -277,10 +709,11 @@ bool set_wanted_level(int level) {
         return false;
     }
     const auto clamped = static_cast<std::int32_t>((std::clamp)(level, 0, 6));
-    return queue_player_action("Set wanted level", Text::WantedSetQueued, Text::WantedSetSent,
+    return queue_player_action("Set wanted level", Text::WantedSetQueued,
         [clamped](native_invoker::Ped ped) {
             native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, clamped);
             gta6master_log::write("Player wanted level requested: " + std::to_string(clamped) + ".");
+            return Text::WantedSetSent;
         });
 }
 
