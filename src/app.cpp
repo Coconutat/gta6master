@@ -5,6 +5,9 @@
 #include "lua_scripts.hpp"
 #include "native_invoker.hpp"
 #include "world_features.hpp"
+#include "trainer_features.hpp"
+#include "player_progress.hpp"
+#include "vehicle_spawn.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -81,6 +84,7 @@ class Menu {
 public:
     explicit Menu(HINSTANCE instance) : instance_(instance) {}
     ~Menu() {
+        trainer_features::set_menu_window(nullptr);
         if (dx11_ready_) ImGui_ImplDX11_Shutdown();
         if (win32_ready_) ImGui_ImplWin32_Shutdown();
         if (context_) ImGui::DestroyContext(context_);
@@ -228,6 +232,7 @@ private:
     }
 
     void open(HWND game) {
+        trainer_features::set_menu_window(window_);
         const bool was_visible = IsWindowVisible(window_) != FALSE;
         RECT bounds{};
         if (!GetWindowRect(game, &bounds)) return;
@@ -373,6 +378,24 @@ private:
                 ImGui::BeginDisabled(!game_features::health_available());
                 if (ImGui::Button(text(Text::RestoreHealth))) game_features::restore_health();
                 ImGui::EndDisabled();
+                ImGui::BeginDisabled(!trainer_features::armour_available());
+                if (ImGui::Button(text(Text::RefillArmour))) trainer_features::refill_armour();
+                ImGui::EndDisabled();
+                for (const auto feature : {trainer_features::Toggle::NoRagdoll, trainer_features::Toggle::Invisible,
+                        trainer_features::Toggle::LongBreath, trainer_features::Toggle::Noclip}) {
+                    const auto label = feature == trainer_features::Toggle::NoRagdoll ? Text::NoRagdoll :
+                        feature == trainer_features::Toggle::Invisible ? Text::Invisible :
+                        feature == trainer_features::Toggle::LongBreath ? Text::LongBreath : Text::Noclip;
+                    bool enabled = trainer_features::enabled(feature);
+                    ImGui::BeginDisabled(!trainer_features::available(feature));
+                    if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
+                    ImGui::EndDisabled();
+                }
+                if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
+                    if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
+                        trainer_features::set_noclip_speed(noclip_speed_);
+                    ImGui::TextWrapped("%s", text(Text::NoclipHelp));
+                }
                 const bool invincible = game_features::invincibility_enabled();
                 ImGui::TextUnformatted(text(Text::Invincibility));
                 ImGui::SameLine();
@@ -421,19 +444,63 @@ private:
                     game_features::teleport_to_waypoint();
                 }
                 ImGui::EndDisabled();
+                if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport)))
+                    trainer_features::cancel_teleport();
                 ImGui::Spacing();
                 ImGui::SetNextItemWidth(220.0f * dpi_scale_);
                 ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
                 ImGui::BeginDisabled(!game_features::cash_available());
                 if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
                 ImGui::EndDisabled();
+                ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
+                    player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
+                if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
+                ImGui::EndDisabled();
                 ImGui::TextDisabled("%s", text(game_features::status()));
                 const auto runtime_status = utf8(native_invoker::status());
                 ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
                 ImGui::EndTabItem();
             }
+            if (ImGui::BeginTabItem(text(Text::AttributesTab))) {
+                ImGui::TextWrapped("%s", text(Text::ProgressHelp));
+                ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
+                ImGui::SameLine();
+                ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
+                const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
+                for (int i = 0; i < 4; ++i)
+                    ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
+                ImGui::BeginDisabled(!player_progress::attributes_available());
+                if (ImGui::Button(text(Text::ApplyAttributes)))
+                    player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
+                ImGui::EndDisabled();
+                ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
+                ImGui::BeginDisabled(!player_progress::criminal_record_available());
+                if (ImGui::Button(text(Text::ApplyCriminalRecord)))
+                    player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
+                ImGui::EndDisabled();
+                ImGui::Separator();
+                ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
+                ImGui::BeginDisabled(!player_progress::relationship_available());
+                if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("%s", text(game_features::status()));
+                ImGui::EndTabItem();
+            }
             if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
                 ImGui::Spacing();
+                ImGui::SeparatorText(text(Text::SpawnVehicleSection));
+                ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy());
+                if (ImGui::BeginCombo(text(Text::SpawnModel), text(vehicle_spawn::preset_name(spawn_preset_)))) {
+                    for (std::size_t i = 0; i < vehicle_spawn::preset_count(); ++i)
+                        if (ImGui::Selectable(text(vehicle_spawn::preset_name(i)), spawn_preset_ == i)) spawn_preset_ = i;
+                    ImGui::EndCombo();
+                }
+                ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
+                if (ImGui::Button(text(Text::SpawnVehicle))) vehicle_spawn::spawn(spawn_preset_, spawn_distance_);
+                ImGui::EndDisabled();
+                if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
+                ImGui::TextWrapped("%s", text(Text::SpawnHelp));
+                ImGui::Separator();
                 ImGui::BeginDisabled(!game_features::vehicle_repair_available());
                 if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
                 ImGui::EndDisabled();
@@ -444,6 +511,20 @@ private:
                 if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
                 if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
                 ImGui::EndDisabled();
+                ImGui::BeginDisabled(!trainer_features::fuel_available());
+                if (ImGui::Button(text(Text::RefillFuel))) trainer_features::refill_fuel();
+                ImGui::EndDisabled();
+                bool protected_tyres = trainer_features::enabled(trainer_features::Toggle::BulletproofTyres);
+                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::BulletproofTyres));
+                if (ImGui::Checkbox(text(Text::BulletproofTyres), &protected_tyres))
+                    trainer_features::set_enabled(trainer_features::Toggle::BulletproofTyres, protected_tyres);
+                ImGui::EndDisabled();
+                bool nitro = trainer_features::enabled(trainer_features::Toggle::Nitro);
+                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::Nitro));
+                if (ImGui::Checkbox(text(Text::Nitro), &nitro))
+                    trainer_features::set_enabled(trainer_features::Toggle::Nitro, nitro);
+                ImGui::EndDisabled();
+                ImGui::TextWrapped("%s", text(Text::NitroHelp));
                 ImGui::TextWrapped("%s", text(game_features::status()));
                 ImGui::EndTabItem();
             }
@@ -461,6 +542,8 @@ private:
             }
             if (ImGui::BeginTabItem(text(Text::MapTab))) {
                 draw_map();
+                if (trainer_features::teleport_busy() && ImGui::Button(text(Text::CancelTeleport)))
+                    trainer_features::cancel_teleport();
                 ImGui::TextWrapped("%s", text(game_features::status()));
                 ImGui::EndTabItem();
             }
@@ -527,6 +610,13 @@ private:
     int clock_minute_{};
     float time_scale_{1.0f};
     float stamina_depletion_{1.0f};
+    float noclip_speed_{10.0f};
+    int progress_character_{};
+    int attribute_ranks_[2][4]{{100, 100, 100, 100}, {100, 100, 100, 100}};
+    int criminal_record_[2]{};
+    int relationship_points_{50};
+    std::size_t spawn_preset_{1};
+    float spawn_distance_{10.0f};
     float stamina_recharge_{1.0f};
     std::uint32_t selected_weather_{};
     bool class_registered_{};

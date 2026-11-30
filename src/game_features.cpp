@@ -4,6 +4,9 @@
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
 #include "world_features.hpp"
+#include "trainer_features.hpp"
+#include "player_progress.hpp"
+#include "vehicle_spawn.hpp"
 
 #include <Windows.h>
 
@@ -301,6 +304,18 @@ bool queue_vehicle_action(Text queued_status, std::function<Text(native_invoker:
 } // namespace
 
 bool queue_action(Text queued_status, std::function<Text()> action) {
+    if (vehicle_spawn::busy()) {
+        g_status.store(Text::SpawnBusy);
+        return false;
+    }
+    if (player_progress::cash_busy()) {
+        g_status.store(Text::CashTransactionPending);
+        return false;
+    }
+    if (trainer_features::teleport_busy()) {
+        g_status.store(Text::TeleportBusy);
+        return false;
+    }
     if (!native_invoker::ready()) {
         g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
         return false;
@@ -328,6 +343,9 @@ bool queue_action(Text queued_status, std::function<Text()> action) {
 }
 
 void tick() {
+    vehicle_spawn::tick();
+    player_progress::tick();
+    trainer_features::tick();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
     const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -362,6 +380,9 @@ bool shutdown() {
     if (!native_invoker::ready()) return true;
     if (!native_invoker::queue([] {
         g_stopping = true;
+        vehicle_spawn::shutdown();
+        trainer_features::restore();
+        player_progress::shutdown();
         restore_player_modifiers();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
@@ -405,7 +426,8 @@ bool upright_current_vehicle() {
 }
 
 bool location_controls_available() noexcept {
-    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kGetEntityCoords, kGetEntityHeading, kSetCoordsAndHeading});
+    return trainer_features::teleport_available() &&
+        handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kGetEntityCoords, kGetEntityHeading, kSetCoordsAndHeading});
 }
 
 bool save_current_location(std::string name) {
@@ -431,11 +453,8 @@ bool teleport_to_location(saved_locations::Location location) {
             !std::isfinite(location.heading)) return Text::ActionFailed;
         const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
         const auto entity = vehicle.IsValid() ? vehicle : ped;
-        native_invoker::invoke<void>(kSetCoordsAndHeading, entity,
-            NativeVector3{location.x, location.y, location.z}, location.heading, false, std::int32_t{0}, 0.0f);
-        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
-        const auto distance = std::hypot(after.x - location.x, after.y - location.y, after.z - location.z);
-        return distance < 5.0f ? Text::WaypointVerified : Text::WaypointCheckLogs;
+        return trainer_features::begin_teleport(ped, entity,
+            {location.x, location.y, location.z}, location.heading, false);
     });
 }
 
@@ -736,86 +755,22 @@ bool set_max_wanted_level(int level) {
 }
 
 bool waypoint_teleport_available() noexcept {
-    return native_invoker::ready() &&
-        native_invoker::find_handler(kIsWaypointActive) &&
-        native_invoker::find_handler(kGetWaypointCoords) &&
-        native_invoker::find_handler(kGetPlayerPed) &&
-        native_invoker::find_handler(kGetVehiclePedIsIn) &&
-        native_invoker::find_handler(kGetEntityCoords) &&
-        native_invoker::find_handler(kSetEntityCoords);
+    return trainer_features::teleport_available() &&
+        handlers_available({kIsWaypointActive, kGetWaypointCoords, kGetEntityHeading});
 }
 
 bool teleport_to_waypoint() {
-    if (!waypoint_teleport_available()) {
-        g_status.store(Text::WaypointHandlersUnavailable, std::memory_order_release);
-        return false;
-    }
-    if (g_player_action_pending.exchange(true, std::memory_order_acq_rel)) {
-        g_status.store(Text::PlayerActionPending, std::memory_order_release);
-        return false;
-    }
-    g_status.store(Text::WaypointQueued, std::memory_order_release);
-    if (!native_invoker::queue([] {
-        if (!native_invoker::invoke<bool>(kIsWaypointActive)) {
-            g_status.store(Text::WaypointRequired, std::memory_order_release);
-            gta6master_log::write("Waypoint teleport skipped: no active map waypoint.");
-            g_player_action_pending.store(false, std::memory_order_release);
-            return;
-        }
-
+    if (!waypoint_teleport_available()) return false;
+    return queue_player_action("Waypoint teleport", Text::WaypointQueued, [](auto ped) {
+        if (!native_invoker::invoke<bool>(kIsWaypointActive)) return Text::WaypointRequired;
         const auto waypoint = native_invoker::invoke<NativeVector3>(kGetWaypointCoords);
-        if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) ||
-            !std::isfinite(waypoint.z) || (waypoint.x == 0.0f && waypoint.y == 0.0f)) {
-            g_status.store(Text::WaypointInvalid, std::memory_order_release);
-            gta6master_log::write("Waypoint teleport skipped: waypoint coordinates are invalid.");
-            g_player_action_pending.store(false, std::memory_order_release);
-            return;
-        }
-        const auto ped = native_invoker::invoke<native_invoker::Ped>(
-            kGetPlayerPed, std::int32_t{0});
-        if (!ped.IsValid()) {
-            g_status.store(Text::LocalPlayerNotReady, std::memory_order_release);
-            gta6master_log::write("Waypoint teleport failed: local player Ped is invalid.");
-            g_player_action_pending.store(false, std::memory_order_release);
-            return;
-        }
-
-        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(
-            kGetVehiclePedIsIn, ped, /*includeLast=*/false);
-        const bool in_vehicle = vehicle.IsValid();
-        const auto entity = in_vehicle ? vehicle : ped;
-        const auto before = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
-        native_invoker::invoke<void>(kSetEntityCoords, entity, waypoint,
-            false, false, false, 0.0f);
-        const auto after = native_invoker::invoke<NativeVector3>(kGetEntityCoords, entity, true);
-
-        char message[320]{};
-        sprintf_s(message,
-            "Waypoint teleport requested for %s. target=(%.3f, %.3f, %.3f), before=(%.3f, %.3f, %.3f), after=(%.3f, %.3f, %.3f).",
-            in_vehicle ? "vehicle" : "player",
-            waypoint.x, waypoint.y, waypoint.z,
-            before.x, before.y, before.z,
-            after.x, after.y, after.z);
-        gta6master_log::write(message);
-
-        const auto distance = [](const NativeVector3& left, const NativeVector3& right) {
-            const auto x = left.x - right.x;
-            const auto y = left.y - right.y;
-            const auto z = left.z - right.z;
-            return std::sqrt(x * x + y * y + z * z);
-        };
-        if (distance(after, waypoint) < 5.0f && distance(before, after) > 1.0f) {
-            g_status.store(Text::WaypointVerified, std::memory_order_release);
-        } else {
-            g_status.store(Text::WaypointCheckLogs, std::memory_order_release);
-        }
-        g_player_action_pending.store(false, std::memory_order_release);
-    })) {
-        g_player_action_pending.store(false, std::memory_order_release);
-        g_status.store(Text::ActionQueueUnavailable, std::memory_order_release);
-        return false;
-    }
-    return true;
+        if (!std::isfinite(waypoint.x) || !std::isfinite(waypoint.y) || !std::isfinite(waypoint.z) ||
+            (waypoint.x == 0 && waypoint.y == 0)) return Text::WaypointInvalid;
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        const auto entity = vehicle.IsValid() ? vehicle : ped;
+        return trainer_features::begin_teleport(ped, entity, {waypoint.x, waypoint.y, waypoint.z},
+            native_invoker::invoke<float>(kGetEntityHeading, entity), true);
+    });
 }
 
 bool cash_available() noexcept {
@@ -823,6 +778,10 @@ bool cash_available() noexcept {
 }
 
 bool set_cash(std::int64_t amount) {
+    if (player_progress::cash_busy()) {
+        g_status.store(Text::CashTransactionPending);
+        return false;
+    }
     if (amount < 0) {
         g_status.store(Text::CashInvalidAmount, std::memory_order_release);
         return false;
@@ -860,6 +819,11 @@ bool set_cash(std::int64_t amount) {
 
 i18n::Text status() noexcept {
     return g_status.load(std::memory_order_acquire);
+}
+
+void report_status(Text value) {
+    g_status.store(value, std::memory_order_release);
+    gta6master_log::write(i18n::utf8(i18n::Language::English, value));
 }
 
 } // namespace game_features

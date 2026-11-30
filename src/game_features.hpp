@@ -17,6 +17,7 @@ struct PlayerHealth {
 };
 
 bool queue_action(i18n::Text queued_status, std::function<i18n::Text()> action);
+void report_status(i18n::Text value);
 void tick();
 bool shutdown();
 [[nodiscard]] bool vehicle_controls_available() noexcept;
