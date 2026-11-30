@@ -54,6 +54,8 @@ MESSAGE(NitroFailed, "Nitro part change could not be confirmed. Automatic instal
 MESSAGE(Noclip, "Noclip###noclip", "穿墙###noclip")
 MESSAGE(NoclipSpeed, "Noclip speed (m/s)###noclip_speed", "穿墙速度（米/秒）###noclip_speed")
 MESSAGE(NoclipHelp, "Close the menu: WASD to move, Space/Ctrl up/down, Shift to accelerate. Movement follows the camera.", "关闭菜单后：WASD 移动，空格/Ctrl 上升/下降，Shift 加速，方向跟随镜头。")
+MESSAGE(NoclipEnabled, "Noclip enabled. Close the menu and focus the game to move.", "穿墙已开启，关闭菜单并让游戏获得焦点后可移动。")
+MESSAGE(NoclipWaiting, "Noclip enabled; waiting for a valid player entity in Story Mode.", "穿墙已开启，等待剧情模式中的有效玩家实体。")
 MESSAGE(RefillArmour, "Refill body armour###refill_armour", "补满各部位护甲###refill_armour")
 MESSAGE(ArmourSent, "Armour refill requested for the available body parts.", "已向可用身体部位发送补满护甲请求。")
 MESSAGE(ArmourUnavailable, "No body armour capacity is available.", "当前没有可用的部位护甲容量。")

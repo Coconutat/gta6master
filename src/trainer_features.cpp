@@ -27,7 +27,8 @@ constexpr std::uint64_t collision_request = 0xAF2E76B07C5728E9, collision_ready 
 constexpr std::uint64_t ground_query = 0x9CE61954D5D63565;
 constexpr std::uint64_t coordinates = 0x6C660BB25792A0F9, heading_get = 0x91D0AAF83DCF226A;
 constexpr std::uint64_t move = 0xA3DF0FC3F6E71CA9;
-constexpr std::uint64_t freeze = 0x2142081B5B71B7FE, collision = 0xB7EC78A51FA7F137;
+constexpr std::uint64_t freeze = 0x294E68AB82610485, is_frozen = 0xA848BFF0F7C2B682;
+constexpr std::uint64_t collision = 0xB7EC78A51FA7F137;
 constexpr std::uint64_t collision_disabled = 0xF0BA562555D0522C, velocity = 0x91692E90E3664484;
 constexpr std::uint64_t camera_rotation = 0xA7D6A859FDAD2D4A;
 constexpr std::uint64_t mod_add = 0xF8D9720AB9633C40, mod_remove = 0xBAF45734DD937C4E;
@@ -219,11 +220,10 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
         break;
     }
     case Toggle::Noclip: {
-        const auto comp = component(entity, 0x00A0AA60);
-        std::uint32_t flags{};
-        if (!read(comp ? comp + 0x180 : 0, flags)) return false;
+        // _IS_ENTITY_FROZEN reads entity +0x36 bit 1 (worker 0x020842F0).
+        // The optional interaction component does not describe this freeze state.
         state.flag = !invoke<bool>(collision_disabled, entity);
-        state.state = (flags & 0x400) != 0; // FreezeEntityPosition worker 0x01A0F640.
+        state.state = invoke<bool>(is_frozen, entity) ? 1 : 0;
         break;
     }
     default: return false;
@@ -289,8 +289,8 @@ void noclip_tick(Entity entity) {
     const auto rotation = invoke<Vector3>(camera_rotation, 2);
     auto position = invoke<Vector3>(coordinates, entity, true);
     if (!finite(rotation) || !finite(position)) return;
-    constexpr float radians = 0.01745329252f;
-    const float yaw = rotation.z * radians, pitch = rotation.x * radians;
+    // Scarlett's camera worker 0x03CE1FF0 returns Euler angles in radians.
+    const float yaw = rotation.z, pitch = rotation.x;
     const float step = noclip_speed.load() * elapsed * (key(VK_SHIFT) ? 3.0f : 1.0f) / length;
     position.x += (-std::sin(yaw) * std::cos(pitch) * forward + std::cos(yaw) * side) * step;
     position.y += ( std::cos(yaw) * std::cos(pitch) * forward + std::sin(yaw) * side) * step;
@@ -306,8 +306,8 @@ bool available(Toggle feature) noexcept {
     case Toggle::Invisible: return handlers({visible, is_visible});
     case Toggle::LongBreath: return handlers({breath}) && executable(0x05049640) && executable(0x00A78F00);
     case Toggle::BulletproofTyres: return handlers({current_vehicle, tyres}) && executable(0x0515D910);
-    case Toggle::Noclip: return handlers({current_vehicle, freeze, collision, collision_disabled,
-        velocity, coordinates, move, heading_get, camera_rotation}) && executable(0x00A0AA60);
+    case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
+        velocity, coordinates, move, heading_get, camera_rotation});
     case Toggle::Nitro: return handlers({current_vehicle, mod_add, mod_remove, nitro_fill}) &&
         executable(0x007BA630) && executable(0x04E681D0) && executable(0x01244DC0);
     default: return false;
@@ -326,6 +326,8 @@ bool set_enabled(Toggle feature, bool value) {
         tick();
         if (feature == Toggle::Nitro) return value ? (!desired[index].load() ? Text::NitroFailed :
             nitro.phase == Nitro::Phase::Active ? Text::NitroApplied : Text::NitroPending) : Text::VehicleActionSent;
+        if (feature == Toggle::Noclip && value)
+            return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
             (feature == Toggle::BulletproofTyres ? Text::VehicleRequired : Text::ModifierWaiting);
     };
@@ -384,7 +386,10 @@ void tick() {
         auto& state = applied[i];
         if (!desired[i].load() || !(state.entity == target)) restore_one(feature);
         if (!desired[i].load() || !target.IsValid() || !invoke<bool>(exists, target)) continue;
-        if (!state.active && !capture(feature, target, state)) continue;
+        if (!state.active) {
+            if (!capture(feature, target, state)) continue;
+            if (feature == Toggle::Noclip) game_features::report_status(Text::NoclipEnabled);
+        }
         switch (feature) {
         case Toggle::NoRagdoll: invoke<void>(ragdoll, target, false); break;
         case Toggle::Invisible: invoke<void>(visible, target, false); break;

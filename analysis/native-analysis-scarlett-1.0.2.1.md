@@ -19,6 +19,8 @@ image_rva is the location within this exact image. handler_va_at_ida_imagebase e
 
 Names, signatures, and confidence below come from the public Native database. Prioritize confirmed rows during investigation, then validate each Xbox hash, argument width, return layout, and in-game effect individually.
 
+Noclip audit correction (2026-11-30): the source label `FREEZE_ENTITY_POSITION` for `0x2142081B5B71B7FE` below is superseded. The PS5 noclip call and Scarlett workers identify `0x294E68AB82610485` (handler `0x03C08A00`, worker `0x03C32630`) as the freeze setter used by this feature, with `0xA848BFF0F7C2B682` (handler `0x03C0DE10`, worker `0x020842F0`) querying the frozen flag. The TSV retains the original source metadata. See [the noclip evidence](ps5-feature-port.md) for the corrected implementation and camera units.
+
 | Hash | Xbox handler RVA | Name | Source confidence | Parameters | Return |
 | --- | --- | --- | --- | --- | --- |
 | 0x18DF83E9A16B15F6 | 0x03C06F90 | DELETE_ENTITY | likely | Entity p0 | void |
