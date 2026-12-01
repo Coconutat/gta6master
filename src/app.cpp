@@ -31,6 +31,24 @@ namespace {
 using Microsoft::WRL::ComPtr;
 using i18n::Text;
 
+struct WeaponPreset {
+    std::uint32_t key;
+    const char* name;
+    int category;
+};
+
+constexpr WeaponPreset weapon_presets[]{
+#include "weapon_catalog.inc"
+};
+
+constexpr const char* weapon_categories[][2]{
+    {"Pistols", "手枪"}, {"Revolvers", "左轮手枪"}, {"Submachine Guns", "冲锋枪"},
+    {"Shotguns", "霰弹枪"}, {"Assault Rifles", "突击步枪"}, {"Tactical Rifles", "战术步枪"},
+    {"Sniper Rifles", "狙击步枪"}, {"Machine Guns", "机枪"}, {"Launchers", "发射器"},
+    {"Explosives", "爆炸物"}, {"Special", "特殊武器"}, {"Melee", "近战武器"},
+    {"Sports", "运动装备"}, {"Equipment", "装备"},
+};
+
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
     const int size = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), -1, nullptr, 0, nullptr, nullptr);
@@ -255,6 +273,47 @@ private:
         if (GetForegroundWindow() == window_ && IsWindow(game)) SetForegroundWindow(game);
         ShowWindow(window_, SW_HIDE);
         lua_scripts::emit_event("menu.close");
+    }
+
+    void draw_weapon_acquisition() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto language_column = language_ == i18n::Language::English ? 0 : 1;
+        const char* all_categories = text(Text::SpawnAllCategories);
+        if (ImGui::BeginCombo(text(Text::WeaponCategory),
+                weapon_category_ < 0 ? all_categories : weapon_categories[weapon_category_][language_column])) {
+            if (ImGui::Selectable(all_categories, weapon_category_ < 0)) weapon_category_ = -1;
+            for (int i = 0; i < static_cast<int>(std::size(weapon_categories)); ++i) {
+                if (ImGui::Selectable(weapon_categories[i][language_column], weapon_category_ == i))
+                    weapon_category_ = i;
+            }
+            ImGui::EndCombo();
+        }
+        weapon_filter_.Draw(text(Text::WeaponSearch));
+        const auto matches = [this](const WeaponPreset& weapon) {
+            return (weapon_category_ < 0 || weapon.category == weapon_category_) &&
+                weapon_filter_.PassFilter(weapon.name);
+        };
+        if (selected_weapon_ && !matches(*selected_weapon_)) selected_weapon_ = nullptr;
+        if (ImGui::BeginCombo(text(Text::WeaponSelection),
+                selected_weapon_ ? selected_weapon_->name : text(Text::WeaponSelectPrompt),
+                ImGuiComboFlags_HeightLarge)) {
+            bool found = false;
+            for (const auto& weapon : weapon_presets) {
+                if (!matches(weapon)) continue;
+                found = true;
+                ImGui::PushID(&weapon);
+                if (ImGui::Selectable(weapon.name, selected_weapon_ == &weapon)) selected_weapon_ = &weapon;
+                if (selected_weapon_ == &weapon) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            if (!found) ImGui::TextDisabled("%s", text(Text::WeaponNoMatches));
+            ImGui::EndCombo();
+        }
+        ImGui::BeginDisabled(!selected_weapon_ || !game_features::weapon_acquisition_available() ||
+            game_features::weapon_acquisition_pending());
+        if (ImGui::Button(text(Text::AcquireWeapon)) && selected_weapon_)
+            game_features::acquire_weapon(selected_weapon_->key);
+        ImGui::EndDisabled();
     }
 
     void draw_map() {
@@ -560,6 +619,8 @@ private:
             }
             if (ImGui::BeginTabItem(text(Text::WeaponsTab))) {
                 ImGui::Spacing();
+                draw_weapon_acquisition();
+                ImGui::Separator();
                 ImGui::BeginDisabled(!game_features::ammo_refill_available());
                 if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
                 ImGui::EndDisabled();
@@ -649,6 +710,9 @@ private:
     int spawn_category_{-1};
     char spawn_search_[128]{};
     float spawn_distance_{10.0f};
+    const WeaponPreset* selected_weapon_{};
+    int weapon_category_{-1};
+    ImGuiTextFilter weapon_filter_;
     float stamina_recharge_{1.0f};
     std::uint32_t selected_weather_{};
     bool class_registered_{};

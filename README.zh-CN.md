@@ -50,12 +50,12 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 - **载具**页面提供修复、引擎开关、清洁和扶正操作，扶正时保留原朝向。请先进入需要操作的载具。
 - **载具资源**新增补满燃油/电量、防弹轮胎、氮气套件与持续补充。氮气沿用游戏本身的操作，安装后查询部件确认；关闭、下车、换车和卸载时请求恢复原装部件，失败时停止自动安装。
 - **车辆生成**内置 329 个候选车型，支持 24 个已有分类及“其他”、按显示名称或内部名搜索，并保留复制当前乘坐载具车型。筛选不会更换已选车型，点击前可查看“已选车型”。名称缺失时显示内部名；目录不需要额外文件。在前方选择空地，设置 5–30 米距离后点击**在前方生成载具**。模型通过当前构建的有效性和载具类型检查、加载后提交一次请求，再检测目标附近的新载具。**停止等待**释放模型请求并停止观察，已经交给游戏的生成请求仍可能完成。复制车型不复制改装和损伤，生成后不会自动上车。329 为候选数，尚未逐车型实机验证；船艇、飞行器需合适场地，挂车和列车可能需要专用创建流程。
-- **武器**页面提供补充当前武器弹药和无限弹匣开关，请先装备武器。补弹操作根据 Native 返回值显示结果。
+- **武器**页面可按名称搜索或按分类筛选，选中后点击「获取武器」即可请求单件武器，菜单在确认入库后显示结果。补弹作用于已装备的武器，无限弹匣有独立开关。
 - **玩家 → 体力倍率**可设置 0 到 5 倍的消耗及恢复倍率，并可恢复原倍率。体力数值与生命值一起刷新。
 - **地图**页面提供标点传送和地点收藏。输入名称保存当前位置及朝向，保存同名地点会更新原记录。选中地点可传送或删除。地点保存在 `%LOCALAPPDATA%\gta6master\locations.txt`，重新加载修改器后仍然保留。
 - **传送加载流程**会跨多次脚本更新请求目标区域碰撞并检查就绪，然后应用位置和朝向。标点传送查询地面高度，收藏传送保留记录高度；支持取消、12 秒超时和切换角色/载具时停止，结束清理加载焦点并读取位置确认。
 - **世界**页面可设置小时和分钟、应用 0.1 到 1 倍慢动作，以及选择游戏实际加载的天气。未识别名称的天气通过 hash 区分。速度和天气均提供恢复原设置的按钮。
-- **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取三个 Lua 示例。
+- **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用、玩家坐标读取，以及两个独立按钮用于清除当前载具盗窃标记、标记为玩家曾拥有的示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
 
 临时角色及载具开关在菜单隐藏时继续作用于当前实体。关闭、切换实体或卸载时，会在脚本线程请求恢复保存的原设置；脚本线程停滞时可能无法完成，日志会记录该情况。现金和角色进度属于实际变更，不随临时开关恢复。本次源自 PS5 菜单的新增功能已核对 Scarlett 映像并编译，未运行测试、未进行游戏内验证。完整喷漆改装目录尚未接入；车辆生成目前提供少量预设和附近新载具检测，尚非完整车型目录或游戏完成回执。[逆向依据与实现边界](analysis/ps5-feature-port.md) · [车辆生成 IDB 分析](analysis/vehicle-spawn-scarlett.md)
@@ -120,7 +120,7 @@ New-Item -ItemType Directory -Force build/gta6master-distribution
 Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
-Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua build/gta6master-distribution/examples
+Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua,build/gta6master-release/examples/vehicle_flags.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 

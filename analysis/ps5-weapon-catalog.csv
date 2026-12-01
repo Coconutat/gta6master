@@ -1,0 +1,107 @@
+source_index,weapon_key,label_key,ps5_category_id,category_en,category_zh,fallback_name,ps5_flags
+0,0x63701876,0x63701876,0,Pistols,手枪,Duke 1922,0x08
+1,0x29EB8AE0,0x29EB8AE0,0,Pistols,手枪,Fairview Kalinga .50,0x08
+2,0xB46F4EFE,0xB46F4EFE,0,Pistols,手枪,Girardi ES18,0x28
+3,0x362C337E,0x362C337E,0,Pistols,手枪,Girardi ES9,0x08
+4,0x5875B5DC,0x5875B5DC,0,Pistols,手枪,Klose K17,0x08
+5,0x58A6DAA2,0x58A6DAA2,0,Pistols,手枪,Klose K17 MCD,0x28
+6,0x9FCAD864,0x9FCAD864,0,Pistols,手枪,Schlamm DRX,0x08
+7,0xA0F6D6A7,0xA0F6D6A7,0,Pistols,手枪,Scorpio Nipper .38,0x08
+8,0x63900E61,0x63900E61,1,Revolvers,左轮手枪,Duke Mustang .357,0x08
+9,0xB0942FB7,0xB0942FB7,1,Revolvers,左轮手枪,Hawk & Little .38,0x08
+10,0x796A1F2A,0x796A1F2A,1,Revolvers,左轮手枪,Hawk & Little Morgan,0x08
+11,0xA96D4140,0xA96D4140,1,Revolvers,左轮手枪,Scorpio Akulus,0x08
+12,0x40C2BFB8,0x40C2BFB8,1,Revolvers,左轮手枪,Wortham WCR1,0x08
+13,0x78F78BAD,0x78F78BAD,2,Submachine Guns,冲锋枪,AdB PD-90,0x08
+14,0x5EA6E528,0x5EA6E528,2,Submachine Guns,冲锋枪,BZI Vatra,0x08
+15,0x3B209582,0x3B209582,2,Submachine Guns,冲锋枪,Deever Tech DSG,0x08
+16,0x42A2194A,0x42A2194A,2,Submachine Guns,冲锋枪,Schlamm DW-9,0x08
+17,0x9B877501,0x9B877501,2,Submachine Guns,冲锋枪,Vom Feuer VF5,0x08
+18,0xEDDA1BF8,0xEDDA1BF8,2,Submachine Guns,冲锋枪,Vom Feuer VF5C,0x28
+19,0x241C85A2,0x241C85A2,2,Submachine Guns,冲锋枪,Wortham W-10,0x08
+20,0x817F229B,0x817F229B,2,Submachine Guns,冲锋枪,Zhang Wu Type 9,0x08
+21,0x73C0E6BD,0x73C0E6BD,3,Shotguns,霰弹枪,Fortune & Son Gorse 425,0x28
+22,0xF238661C,0xF238661C,3,Shotguns,霰弹枪,Fortune & Son Moreland 850,0x08
+23,0x2E40179C,0x2E40179C,3,Shotguns,霰弹枪,Girardi AZ1200,0x08
+24,0xA4C51AAE,0xA4C51AAE,3,Shotguns,霰弹枪,Girardi Super400,0x08
+25,0x218CBD7D,0x218CBD7D,3,Shotguns,霰弹枪,Girardi Verro,0x28
+26,0x8A47693C,0x8A47693C,3,Shotguns,霰弹枪,Goodwin Comshot 12,0x08
+27,0x62315124,0x62315124,3,Shotguns,霰弹枪,Kozlov KVGA-12,0x08
+28,0x6EE185AC,0x6EE185AC,3,Shotguns,霰弹枪,Mason & Keen Longshot,0x08
+29,0xDD26FA33,0xDD26FA33,3,Shotguns,霰弹枪,Mason & Keen Shortstraw,0x28
+30,0x3A7F4DE1,0x3A7F4DE1,3,Shotguns,霰弹枪,Shrewsbury Drifter,0x08
+31,0xF6A49C8C,0xF6A49C8C,3,Shotguns,霰弹枪,Shrewsbury Hobo,0x28
+32,0xD20C3144,0xD20C3144,4,Assault Rifles,突击步枪,AdB FRA,0x08
+33,0x298D4E30,0x298D4E30,4,Assault Rifles,突击步枪,Duke 556,0x08
+34,0x1CDD313E,0x1CDD313E,4,Assault Rifles,突击步枪,Hillinger Heathen,0x08
+35,0x01B42DD9,0x01B42DD9,4,Assault Rifles,突击步枪,Kozlov Hind,0x28
+36,0x5DD5E66D,0x5DD5E66D,4,Assault Rifles,突击步枪,Kozlov KZ-59,0x08
+37,0xB371B958,0xB371B958,4,Assault Rifles,突击步枪,Vom Feuer VF-G1,0x08
+38,0xE685E32F,0xE685E32F,5,Tactical Rifles,战术步枪,Hawk & Little Mediator,0x08
+39,0xACBF3E81,0xACBF3E81,5,Tactical Rifles,战术步枪,Hillinger M306,0x08
+40,0xCF339C0D,0xCF339C0D,5,Tactical Rifles,战术步枪,Hillinger M306 TMR,0x28
+41,0x77080F3E,0x77080F3E,5,Tactical Rifles,战术步枪,Wortham W-14,0x08
+42,0x5694B416,0x5694B416,5,Tactical Rifles,战术步枪,Wortham W-22,0x08
+43,0xF6F083A9,0xF6F083A9,6,Sniper Rifles,狙击步枪,Fairview FF-50,0x08
+44,0x2F824957,0x2F824957,6,Sniper Rifles,狙击步枪,Fairview FF-SR,0x08
+45,0x13A8DC79,0x13A8DC79,6,Sniper Rifles,狙击步枪,Fortune & Son Laird 350,0x08
+46,0x3DB03763,0x3DB03763,6,Sniper Rifles,狙击步枪,Shrewsbury SM-69,0x08
+47,0xC4E9D4ED,0xC4E9D4ED,6,Sniper Rifles,狙击步枪,Shrewsbury SMS-01,0x28
+48,0xD1882243,0xD1882243,7,Machine Guns,机枪,AdB M350,0x08
+49,0xF2FB85F4,0xF2FB85F4,7,Machine Guns,机枪,Goodwin LMG 6,0x08
+50,0x9C7767FE,0x9C7767FE,8,Launchers,发射器,Arras Bullhead,0x0C
+51,0x7115D13A,0x7115D13A,8,Launchers,发射器,Deever Tech GLR40,0x0C
+52,0x1FEF3CBD,0x1FEF3CBD,8,Launchers,发射器,Hauners H-AT,0x0C
+53,0x9A605B86,0x9A605B86,8,Launchers,发射器,Hillinger Boomer,0x0C
+54,0x82ACE2D4,0x82ACE2D4,9,Explosives,爆炸物,Flash Grenade,0x0A
+55,0xC24E18BF,0xC24E18BF,9,Explosives,爆炸物,Frag Grenade,0x0A
+56,0x517AB3F0,0x517AB3F0,9,Explosives,爆炸物,Molotov,0x0A
+57,0x25EAE03C,0x25EAE03C,9,Explosives,爆炸物,Sticky Bomb,0x0A
+58,0xCECD88AB,0xCECD88AB,10,Special,特殊武器,Arras Flasher,0x08
+59,0xF591E1D5,0xF591E1D5,10,Special,特殊武器,Coil Shocker,0x08
+60,0xA856495A,0xA856495A,11,Melee,近战武器,Aluminum Bat,0x21
+61,0x29E48687,0x29E48687,11,Melee,近战武器,Baseball Bat,0x01
+62,0x304358ED,0x304358ED,11,Melee,近战武器,Baton,0x01
+63,0xE9578D10,0xE9578D10,11,Melee,近战武器,Brass Knuckles,0x01
+64,0x8D6185FC,0x8D6185FC,11,Melee,近战武器,Bushcraft Knife,0x21
+65,0x98E79C22,0x98E79C22,11,Melee,近战武器,Chef's Knife,0x21
+66,0xF59F9D17,0xF59F9D17,11,Melee,近战武器,Claw Hammer,0x01
+67,0xD5B28DE0,0xD5B28DE0,11,Melee,近战武器,Cleaver,0x01
+68,0x92B24A47,0x92B24A47,11,Melee,近战武器,Club Hammer,0x01
+69,0x4969611C,0x4969611C,11,Melee,近战武器,Combat Knife,0x21
+70,0xD39BACD9,0xD39BACD9,11,Melee,近战武器,Crowbar,0x01
+71,0xEC26DA4A,0xEC26DA4A,11,Melee,近战武器,Diving Knife,0x21
+72,0xBB98E9A9,0xBB98E9A9,11,Melee,近战武器,EDC Knife,0x01
+73,0x1F1A340C,0x1F1A340C,11,Melee,近战武器,Fillet Knife,0x21
+74,0x6B992EEE,0x6B992EEE,11,Melee,近战武器,Hunting Knife,0x01
+75,0xED6E6008,0xED6E6008,11,Melee,近战武器,Machete,0x01
+76,0x72E7B75C,0x72E7B75C,11,Melee,近战武器,Mallet,0x01
+77,0x2EDAFB4B,0x2EDAFB4B,11,Melee,近战武器,Pipe,0x01
+78,0xDC972F17,0xDC972F17,11,Melee,近战武器,Pipe Wrench,0x01
+79,0x25DCBACC,0x25DCBACC,11,Melee,近战武器,Pool Cue,0x01
+80,0xFB1F3128,0xFB1F3128,11,Melee,近战武器,Shovel,0x01
+81,0x027DF103,0x027DF103,11,Melee,近战武器,Sledgehammer,0x01
+82,0x44B3E022,0x44B3E022,11,Melee,近战武器,Spade,0x01
+83,0xA17B7528,0xA17B7528,11,Melee,近战武器,Survival Knife,0x21
+84,0x3DEF9F33,0x3DEF9F33,11,Melee,近战武器,Switchblade,0x01
+85,0xC64CC482,0xC64CC482,11,Melee,近战武器,Torque Wrench,0x01
+86,0x8A545EC9,0x8A545EC9,11,Melee,近战武器,Vegetable Knife,0x21
+87,0x6531E559,0x6531E559,11,Melee,近战武器,Wrench,0x01
+88,0x665A20B5,0x665A20B5,12,Sports,运动装备,Basketball,0x10
+89,0x0208AC5F,0x6B44EFE1,12,Sports,运动装备,Driver,0x11
+90,0xB77A8708,0xB77A8708,12,Sports,运动装备,Easter Egg,0x30
+91,0x300AEA9F,0x300AEA9F,12,Sports,运动装备,Football,0x10
+92,0x2B14D923,0xC85C8AB8,12,Sports,运动装备,Iron,0x31
+93,0x9BFBEA47,0x9BFBEA47,12,Sports,运动装备,Mini Football,0x30
+94,0x74FBF8D2,0x5B5C4885,12,Sports,运动装备,Mini Putter,0x31
+95,0x1D1EABBB,0x2874E26D,12,Sports,运动装备,Putter,0x31
+96,0x7B806ACE,0x7B806ACE,12,Sports,运动装备,Tennis Racket,0x11
+97,0xC35C9BF1,0xC35C9BF1,12,Sports,运动装备,Volleyball,0x10
+98,0x6D3C24F6,0x83B39584,12,Sports,运动装备,Wedge,0x31
+99,0x48281305,0x48281305,12,Sports,运动装备,Wheee Disc,0x10
+100,0x9B1C613C,0x9B1C613C,13,Equipment,装备,Binoculars,0x10
+101,0xA6023444,0xA6023444,13,Equipment,装备,Camera,0x10
+102,0xCCCA787D,0xCCCA787D,13,Equipment,装备,Fishing Rod,0x10
+103,0xEBA4BBDE,0xEBA4BBDE,13,Equipment,装备,Flashlight,0x10
+104,0xA2FB1CAE,0xA2FB1CAE,13,Equipment,装备,Gas Can,0x18
+105,0xD17E2826,0xD17E2826,13,Equipment,装备,Metal Detector,0x10

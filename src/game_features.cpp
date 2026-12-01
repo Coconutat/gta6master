@@ -42,6 +42,8 @@ constexpr std::uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9;
 constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
 constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
 constexpr std::uint64_t kRefillAmmoInCurrentPedWeapon = 0x543FAA0BF5D54848;
+constexpr std::uint64_t kIsWeaponValid = 0xA30CCB4C6C838EE9;
+constexpr std::uint64_t kHasPedGotWeapon = 0x770BD74372134FD0;
 constexpr std::uint64_t kDoesEntityExist = 0xD1F0E9882BD42914;
 constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EB;
 constexpr std::uint64_t kSetVehicleDirtLevel = 0x116EA2F58A73CB9F;
@@ -117,10 +119,95 @@ struct PlayerModifiers {
 
 PlayerModifiers g_modifiers;
 
+struct WeaponAcquisition {
+    native_invoker::Ped ped;
+    std::uint32_t weapon;
+    ULONGLONG deadline;
+};
+
+std::optional<WeaponAcquisition> g_weapon_acquisition;
+std::atomic<bool> g_weapon_acquisition_pending{};
+
 bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
     return native_invoker::ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) {
         return native_invoker::find_handler(hash) != nullptr;
     });
+}
+
+bool owns_weapon(native_invoker::Ped ped, std::uint32_t weapon) noexcept {
+    return native_invoker::invoke<bool>(kHasPedGotWeapon, ped, weapon, std::int32_t{0}, false);
+}
+
+// Matches the raw weapon request passed by the Scarlett caller at RVA 0x0333C65C8.
+struct alignas(16) WeaponInventoryRequest {
+    std::uint8_t reserved[0x28]{};
+    std::uint64_t inventory_slot_override{0x100000001ULL};
+    std::uint8_t context[0x34]{};
+    std::uint32_t weapon{};
+    std::uint32_t source_context{};
+    std::uint32_t source_inventory{};
+    std::uint32_t reason{0xE5191663};
+    std::uint32_t ammo_quantity{};
+    std::uint32_t slot_key{0xA1212100};
+    std::uint32_t reserved_after_slot{};
+    std::uint8_t flags[8]{};
+};
+static_assert(offsetof(WeaponInventoryRequest, weapon) == 0x64);
+static_assert(offsetof(WeaponInventoryRequest, reason) == 0x70);
+static_assert(offsetof(WeaponInventoryRequest, flags) == 0x80);
+static_assert(sizeof(WeaponInventoryRequest) == 0x90);
+
+bool submit_weapon_acquisition(native_invoker::Ped ped, std::uint32_t weapon) noexcept {
+    const auto base = native_invoker::game_image_base();
+    std::uint32_t invalid{};
+    if (!base || process_memory::read(base + 0x0AB3CD80,
+            {reinterpret_cast<char*>(&invalid), sizeof(invalid)})) return false;
+
+    WeaponInventoryRequest request;
+    request.weapon = weapon;
+    // Empty callback storage. The game owns the transaction and can finish it after unload.
+    alignas(16) std::uint64_t callback[13]{};
+    auto transaction = invalid;
+#if defined(_MSC_VER)
+    __try {
+#endif
+        if (!ped.Low) return false;
+        const auto resolve_ped = reinterpret_cast<void* (*)(const native_invoker::Ped*)>(base + 0x0526E340);
+        const auto get_inventory = reinterpret_cast<void* (*)(std::uint32_t)>(base + 0x004DD470);
+        const auto entity = reinterpret_cast<std::uintptr_t>(resolve_ped(&ped));
+        std::uint32_t entity_id{};
+        if (!entity || process_memory::read(entity + 0x9C,
+                {reinterpret_cast<char*>(&entity_id), sizeof(entity_id)})) return false;
+        const auto inventory = reinterpret_cast<std::uintptr_t>(get_inventory(entity_id));
+        if (!inventory) return false;
+        const auto submit = reinterpret_cast<void (*)(void*, std::uint32_t*, WeaponInventoryRequest*, void*)>(
+            base + 0x02EE4C60);
+        submit(reinterpret_cast<void*>(inventory + 0x190), &transaction, &request, callback);
+        return transaction != invalid;
+#if defined(_MSC_VER)
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+#endif
+}
+
+void tick_weapon_acquisition() {
+    if (!g_weapon_acquisition) return;
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    const auto& pending = *g_weapon_acquisition;
+    Text result;
+    if (ped != pending.ped || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+        result = Text::WeaponAcquisitionPlayerChanged;
+    } else if (owns_weapon(ped, pending.weapon)) {
+        result = Text::WeaponAcquired;
+    } else if (GetTickCount64() >= pending.deadline) {
+        result = Text::WeaponAcquisitionUnconfirmed;
+    } else {
+        return;
+    }
+    report_status(result);
+    g_weapon_acquisition.reset();
+    g_weapon_acquisition_pending.store(false, std::memory_order_release);
 }
 
 bool read_original_ammo(native_invoker::Ped ped, bool& enabled, std::optional<bool>& weapon_enabled) noexcept {
@@ -346,6 +433,7 @@ void tick() {
     vehicle_spawn::tick();
     player_progress::tick();
     trainer_features::tick();
+    tick_weapon_acquisition();
     if (g_stopping || (!g_modifiers.depletion && !g_infinite_ammo_enabled.load() &&
         !g_modifiers.original_depletion && !g_modifiers.ammo_applied)) return;
     const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -383,6 +471,8 @@ bool shutdown() {
         vehicle_spawn::shutdown();
         trainer_features::restore();
         player_progress::shutdown();
+        g_weapon_acquisition.reset();
+        g_weapon_acquisition_pending.store(false, std::memory_order_release);
         restore_player_modifiers();
         world_features::restore_temporary_settings();
         g_cleanup_complete.store(true, std::memory_order_release);
@@ -603,6 +693,28 @@ bool repair_current_vehicle() {
         }
         native_invoker::invoke<void>(kSetVehicleFixed, vehicle);
         return Text::VehicleRepairSent;
+    });
+}
+
+bool weapon_acquisition_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kIsWeaponValid, kHasPedGotWeapon});
+}
+
+bool weapon_acquisition_pending() noexcept {
+    return g_weapon_acquisition_pending.load(std::memory_order_acquire);
+}
+
+bool acquire_weapon(std::uint32_t weapon) {
+    if (!weapon || !weapon_acquisition_available() || weapon_acquisition_pending()) return false;
+    return queue_player_action("Acquire weapon", Text::ActionQueued, [weapon](native_invoker::Ped ped) {
+        if (g_weapon_acquisition) return Text::WeaponAcquisitionWaiting;
+        if (g_stopping || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) return Text::LocalPlayerNotReady;
+        if (!native_invoker::invoke<bool>(kIsWeaponValid, weapon)) return Text::WeaponUnavailable;
+        if (owns_weapon(ped, weapon)) return Text::WeaponAlreadyOwned;
+        if (!submit_weapon_acquisition(ped, weapon)) return Text::WeaponAcquisitionRejected;
+        g_weapon_acquisition = WeaponAcquisition{ped, weapon, GetTickCount64() + 5000};
+        g_weapon_acquisition_pending.store(true, std::memory_order_release);
+        return Text::WeaponAcquisitionWaiting;
     });
 }
 
