@@ -1,5 +1,5 @@
 #include "ipc.hpp"
-#include "victory_windows.hpp"
+#include "process_windows.hpp"
 
 #include <tlhelp32.h>
 #include <charconv>
@@ -11,10 +11,9 @@
 
 namespace {
 
-using victory_windows::Target;
-using victory_windows::expected_runner;
-using victory_windows::find_targets;
-using victory_windows::process_path;
+using process_windows::Target;
+using process_windows::find_targets;
+using process_windows::process_path;
 
 int error(std::wstring_view message, DWORD code = 0) {
     std::wcerr << message;
@@ -86,16 +85,16 @@ int attach(const Target& target) {
     constexpr DWORD access = PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
         PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ | SYNCHRONIZE;
     Handle process(OpenProcess(access, FALSE, target.pid));
-    if (!process) return error(L"Cannot open the VIctory runner", GetLastError());
+    if (!process) return error(L"Cannot open the selected process", GetLastError());
     DWORD owner{};
     GetWindowThreadProcessId(target.window, &owner);
     if (owner != target.pid || process_path(process.value) != target.path) {
-        return error(L"The selected game window changed. Run list again.");
+        return error(L"The selected process or window changed. Run list again.");
     }
     USHORT process_machine{}, native_machine{};
     if (!IsWow64Process2(process.value, &process_machine, &native_machine) ||
         process_machine != IMAGE_FILE_MACHINE_UNKNOWN || native_machine != IMAGE_FILE_MACHINE_AMD64) {
-        return error(L"The VIctory runner must be a native Windows x64 process.");
+        return error(L"The selected process must be a native Windows x64 process.");
     }
 
     const auto path = module_path();
@@ -107,7 +106,7 @@ int attach(const Target& target) {
     if (find_module(target.pid, L"gta6master.dll", ModuleMatch::Name, failure)) {
         return error(L"gta6master.dll is already loaded. Detach it before loading again.");
     }
-    if (failure) return error(L"Cannot enumerate the runner's modules", failure);
+    if (failure) return error(L"Cannot enumerate the selected process's modules", failure);
 
     Handle map(CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0,
         sizeof(Session), ipc_name(target.pid, L".state").c_str()));
@@ -124,7 +123,7 @@ int attach(const Target& target) {
     if (!stop || GetLastError() == ERROR_ALREADY_EXISTS) return error(L"Cannot create the stop event", GetLastError());
 
     const auto load = target_load_library(target.pid);
-    if (!load) return error(L"Cannot locate the runner's Windows DLL loader.");
+    if (!load) return error(L"Cannot locate the selected process's Windows DLL loader.");
     const SIZE_T bytes = (path.native().size() + 1) * sizeof(wchar_t);
     void* remote_path = VirtualAllocEx(process.value, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote_path) return error(L"Cannot allocate the DLL path", GetLastError());
@@ -137,11 +136,11 @@ int attach(const Target& target) {
     if (!thread) {
         const auto code = GetLastError();
         VirtualFreeEx(process.value, remote_path, 0, MEM_RELEASE);
-        return error(L"Cannot start the DLL loader in the VIctory runner", code);
+        return error(L"Cannot start the DLL loader in the selected process", code);
     }
     if (WaitForSingleObject(thread.value, 15000) != WAIT_OBJECT_0) {
         SetEvent(stop.value);
-        return error(L"The DLL load did not finish. The path buffer remains valid until the runner exits.");
+        return error(L"The DLL load did not finish. The path buffer remains valid until the process exits.");
     }
     VirtualFreeEx(process.value, remote_path, 0, MEM_RELEASE);
 
@@ -165,7 +164,7 @@ int attach(const Target& target) {
 
 int detach(DWORD pid) {
     Handle process(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | SYNCHRONIZE, FALSE, pid));
-    if (!process || !expected_runner(process_path(process.value))) return error(L"PID is not a VIctory runner.");
+    if (!process) return error(L"Cannot open the selected process", GetLastError());
     const auto path = module_path();
     if (path.empty()) return error(L"Cannot determine the gta6master module path.");
     DWORD failure{};
@@ -181,7 +180,7 @@ int detach(DWORD pid) {
             return 0;
         }
     }
-    return error(L"The runner did not confirm DLL unload.");
+    return error(L"The process did not confirm DLL unload.");
 }
 
 std::optional<DWORD> parse_pid(std::wstring_view arg) {
@@ -199,7 +198,8 @@ std::optional<DWORD> parse_pid(std::wstring_view arg) {
 
 void print_targets(const std::vector<Target>& targets) {
     for (const auto& target : targets) {
-        std::wcout << target.pid << L"  " << target.title << L"  [" << target.path << L"]\n";
+        std::wcout << target.pid << L"  " << target.process_name << L"  " << target.title
+            << L"  [" << target.path << L"]\n";
     }
 }
 
@@ -213,7 +213,7 @@ int wmain(int argc, wchar_t** argv) {
     }
     if (command == L"list" && argc <= 2) {
         const auto targets = find_targets();
-        if (targets.empty()) std::wcout << L"No visible VIctory game window.\n";
+        if (targets.empty()) std::wcout << L"No visible native Windows x64 process windows found.\n";
         print_targets(targets);
         return 0;
     }
@@ -224,11 +224,11 @@ int wmain(int argc, wchar_t** argv) {
             for (const auto& target : targets) {
                 if (pid == target.pid) return attach(target);
             }
-            return error(L"No visible VIctory game window for that PID. Run list.");
+            return error(L"No visible compatible process window for that PID. Run list.");
         }
         if (targets.size() == 1) return attach(targets.front());
         print_targets(targets);
-        return error(L"Start a VIctory game or select a PID from list.");
+        return error(L"Select a PID from the process list.");
     }
     return error(L"Usage: gta6master-cli [list | attach [PID] | detach PID]");
 }

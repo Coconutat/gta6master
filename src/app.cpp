@@ -608,6 +608,11 @@ private:
                 if (ImGui::Checkbox(text(Text::BulletproofTyres), &protected_tyres))
                     trainer_features::set_enabled(trainer_features::Toggle::BulletproofTyres, protected_tyres);
                 ImGui::EndDisabled();
+                bool invincible_vehicle = trainer_features::enabled(trainer_features::Toggle::VehicleInvincible);
+                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::VehicleInvincible));
+                if (ImGui::Checkbox(text(Text::VehicleInvincibility), &invincible_vehicle))
+                    trainer_features::set_enabled(trainer_features::Toggle::VehicleInvincible, invincible_vehicle);
+                ImGui::EndDisabled();
                 bool nitro = trainer_features::enabled(trainer_features::Toggle::Nitro);
                 ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::Nitro));
                 if (ImGui::Checkbox(text(Text::Nitro), &nitro))

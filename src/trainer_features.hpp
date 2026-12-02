@@ -6,7 +6,7 @@
 
 namespace trainer_features {
 
-enum class Toggle { NoRagdoll, Invisible, LongBreath, BulletproofTyres, Noclip, Nitro, Count };
+enum class Toggle { NoRagdoll, Invisible, LongBreath, BulletproofTyres, VehicleInvincible, Noclip, Nitro, Count };
 struct alignas(16) Vector3 { float x{}, y{}, z{}, reserved{}; };
 
 bool available(Toggle feature) noexcept;

@@ -1,5 +1,5 @@
 #include "i18n.hpp"
-#include "victory_windows.hpp"
+#include "process_windows.hpp"
 
 #include <commctrl.h>
 #include <tlhelp32.h>
@@ -198,7 +198,7 @@ void refresh_targets() {
     if (!target_list || busy) return;
     const DWORD previous_pid = selected_pid();
     ListView_DeleteAllItems(target_list);
-    const auto targets = victory_windows::find_targets();
+    const auto targets = process_windows::find_targets();
     int row = 0;
     int restore_selection = -1;
     for (const auto& target : targets) {
@@ -210,8 +210,9 @@ void refresh_targets() {
         item.pszText = const_cast<wchar_t*>(pid_text.c_str());
         item.lParam = static_cast<LPARAM>(target.pid);
         if (ListView_InsertItem(target_list, &item) < 0) continue;
-        ListView_SetItemText(target_list, row, 1, const_cast<wchar_t*>(target.title.c_str()));
-        ListView_SetItemText(target_list, row, 2, const_cast<wchar_t*>(state_text));
+        ListView_SetItemText(target_list, row, 1, const_cast<wchar_t*>(target.process_name.c_str()));
+        ListView_SetItemText(target_list, row, 2, const_cast<wchar_t*>(target.title.c_str()));
+        ListView_SetItemText(target_list, row, 3, const_cast<wchar_t*>(state_text));
         if (target.pid == previous_pid) restore_selection = row;
         ++row;
     }
@@ -311,10 +312,12 @@ void change_language(Preference selected) {
     SetWindowTextW(qq_group_text, text(Text::QqGroup));
     LVCOLUMNW column{};
     column.mask = LVCF_TEXT;
-    column.pszText = const_cast<wchar_t*>(text(Text::TargetWindow));
+    column.pszText = const_cast<wchar_t*>(text(Text::TargetProcess));
     ListView_SetColumn(target_list, 1, &column);
-    column.pszText = const_cast<wchar_t*>(text(Text::TargetState));
+    column.pszText = const_cast<wchar_t*>(text(Text::TargetWindow));
     ListView_SetColumn(target_list, 2, &column);
+    column.pszText = const_cast<wchar_t*>(text(Text::TargetState));
+    ListView_SetColumn(target_list, 3, &column);
     update_log();
     if (busy) {
         SetWindowTextW(status_text, text(attaching ? Text::Attaching : Text::Detaching));
@@ -358,9 +361,9 @@ LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lp
                 WS_CHILD | WS_VISIBLE | LVS_REPORT | LVS_SINGLESEL | LVS_SHOWSELALWAYS, ID_TARGETS);
             ListView_SetExtendedListViewStyle(target_list,
                 LVS_EX_FULLROWSELECT | LVS_EX_DOUBLEBUFFER | LVS_EX_GRIDLINES);
-            const wchar_t* headers[] = {L"PID", text(Text::TargetWindow), text(Text::TargetState)};
-            const int widths[] = {105, 470, 110};
-            for (int i = 0; i < 3; ++i) {
+            const wchar_t* headers[]{L"PID", text(Text::TargetProcess), text(Text::TargetWindow), text(Text::TargetState)};
+            const int widths[]{90, 180, 390, 110};
+            for (int i = 0; i < 4; ++i) {
                 LVCOLUMNW column{};
                 column.mask = LVCF_TEXT | LVCF_WIDTH | LVCF_SUBITEM;
                 column.pszText = const_cast<wchar_t*>(headers[i]);

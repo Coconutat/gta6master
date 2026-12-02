@@ -5,12 +5,13 @@
 #include <string>
 #include <vector>
 
-namespace victory_windows {
+namespace process_windows {
 
 struct Target {
     DWORD pid{};
     HWND window{};
     std::wstring path;
+    std::wstring process_name;
     std::wstring title;
     LONG64 area{};
 };
@@ -23,14 +24,6 @@ inline std::wstring process_path(HANDLE process) {
     return path;
 }
 
-inline bool expected_runner(const std::wstring& path) {
-    auto name = std::filesystem::path(path).filename().wstring();
-    for (auto& c : name) {
-        if (c >= L'A' && c <= L'Z') c += L'a' - L'A';
-    }
-    return name.starts_with(L"victory") && name.ends_with(L".exe");
-}
-
 inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
     if (!IsWindowVisible(window) || !GetWindowTextLengthW(window) ||
         GetWindow(window, GW_OWNER)) return TRUE;
@@ -40,21 +33,25 @@ inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
     HANDLE process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid);
     if (!process) return TRUE;
     const auto path = process_path(process);
+    USHORT process_machine{}, native_machine{};
+    const bool supported_architecture = IsWow64Process2(process, &process_machine, &native_machine) &&
+        process_machine == IMAGE_FILE_MACHINE_UNKNOWN && native_machine == IMAGE_FILE_MACHINE_AMD64;
     CloseHandle(process);
-    if (!expected_runner(path)) return TRUE;
+    if (path.empty() || !supported_architecture) return TRUE;
 
     wchar_t title[512]{};
     GetWindowTextW(window, title, 512);
     RECT bounds{};
     if (!GetClientRect(window, &bounds) || bounds.right <= 0 || bounds.bottom <= 0) return TRUE;
     const auto area = static_cast<LONG64>(bounds.right) * bounds.bottom;
+    const auto process_name = std::filesystem::path(path).filename().wstring();
     auto& targets = *reinterpret_cast<std::vector<Target>*>(param);
     for (auto& existing : targets) {
         if (existing.pid != pid) continue;
-        if (existing.area < area) existing = Target{pid, window, path, title, area};
+        if (existing.area < area) existing = Target{pid, window, path, process_name, title, area};
         return TRUE;
     }
-    targets.push_back(Target{pid, window, path, title, area});
+    targets.push_back(Target{pid, window, path, process_name, title, area});
     return TRUE;
 }
 
@@ -64,4 +61,4 @@ inline std::vector<Target> find_targets() {
     return targets;
 }
 
-} // namespace victory_windows
+} // namespace process_windows

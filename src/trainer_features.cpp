@@ -17,6 +17,8 @@ using namespace native_invoker;
 using i18n::Text;
 constexpr std::uint64_t player = 0x2DFE46C8D8A0DAA1, exists = 0xD1F0E9882BD42914;
 constexpr std::uint64_t current_vehicle = 0xE5D157829F6B52FE;
+constexpr std::uint64_t set_entity_invincible = 0x3BD903475A3C78C9;
+constexpr std::uint64_t get_entity_can_be_damaged = 0x0D0FFA028A20618C;
 constexpr std::uint64_t visible = 0x37B27ED0E86B4B03, is_visible = 0x805BFB3500369134;
 constexpr std::uint64_t ragdoll = 0xA95AB1D54ED7C88F, breath = 0xD7261ADD945BD73A;
 constexpr std::uint64_t tyres = 0xCAEF901A142F5B16;
@@ -189,6 +191,7 @@ void restore_one(Toggle feature) {
             if (!restore_ragdoll(state.entity, state.state)) gta6master_log::write("Could not restore ragdoll state.");
             break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, state.entity, state.flag); break;
+        case Toggle::VehicleInvincible: invoke<void>(set_entity_invincible, state.entity, state.flag); break;
         case Toggle::Noclip:
             invoke<void>(velocity, state.entity, Vector3{});
             invoke<void>(collision, state.entity, state.flag, true);
@@ -219,6 +222,9 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
         state.flag = !(flags & 0x20); // can burst
         break;
     }
+    case Toggle::VehicleInvincible:
+        state.flag = !invoke<bool>(get_entity_can_be_damaged, entity);
+        break;
     case Toggle::Noclip: {
         // _IS_ENTITY_FROZEN reads entity +0x36 bit 1 (worker 0x020842F0).
         // The optional interaction component does not describe this freeze state.
@@ -306,6 +312,8 @@ bool available(Toggle feature) noexcept {
     case Toggle::Invisible: return handlers({visible, is_visible});
     case Toggle::LongBreath: return handlers({breath}) && executable(0x05049640) && executable(0x00A78F00);
     case Toggle::BulletproofTyres: return handlers({current_vehicle, tyres}) && executable(0x0515D910);
+    case Toggle::VehicleInvincible:
+        return handlers({current_vehicle, set_entity_invincible, get_entity_can_be_damaged});
     case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
         velocity, coordinates, move, heading_get, camera_rotation});
     case Toggle::Nitro: return handlers({current_vehicle, mod_add, mod_remove, nitro_fill}) &&
@@ -329,7 +337,8 @@ bool set_enabled(Toggle feature, bool value) {
         if (feature == Toggle::Noclip && value)
             return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
-            (feature == Toggle::BulletproofTyres ? Text::VehicleRequired : Text::ModifierWaiting);
+            ((feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible) ?
+                Text::VehicleRequired : Text::ModifierWaiting);
     };
     // Turning off a temporary modifier must remain possible during a teleport/cash operation.
     if (!value) return queue([action] { game_features::report_status(action()); });
@@ -381,7 +390,7 @@ void tick() {
     for (std::size_t i = 0; i < count; ++i) {
         const auto feature = static_cast<Toggle>(i);
         if (feature == Toggle::Nitro) continue;
-        const auto target = feature == Toggle::BulletproofTyres ? vehicle :
+        const auto target = (feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible) ? vehicle :
             (feature == Toggle::Noclip && vehicle.IsValid() ? vehicle : ped);
         auto& state = applied[i];
         if (!desired[i].load() || !(state.entity == target)) restore_one(feature);
@@ -395,6 +404,7 @@ void tick() {
         case Toggle::Invisible: invoke<void>(visible, target, false); break;
         case Toggle::LongBreath: invoke<void>(breath, target, 100000.0f); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
+        case Toggle::VehicleInvincible: invoke<void>(set_entity_invincible, target, true); break;
         case Toggle::Noclip: noclip_tick(target); break;
         default: break;
         }
