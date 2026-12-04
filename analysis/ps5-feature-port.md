@@ -34,7 +34,7 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 | 功能 | Native hash / Scarlett 证据 | 实现 |
 | --- | --- | --- |
 | 禁止倒地 | `0xA95AB1D54ED7C88F`；组件 getter `0x050F21C0` | 记录组件 `+0x4AC` 低四位；恢复调用 `0x00EC7D40(component, state)`，不是一律恢复 true |
-| 隐身 | setter `0x37B27ED0E86B4B03`，getter `0x805BFB3500369134` | 捕获原可见状态并恢复 |
+| 隐身 | Scarlett setter `0x7CD027BC15860A21`，handler `0x03C08000`；visibility resolver RVA `0x04FF0CE0` | 更正旧草案中的 `0x37B27ED0E86B4B03`，它在 Scarlett 表中是 unnamed 且只有 Entity/bool 参数。当前实现以目标组件状态捕获/恢复，并检查写入读回；第二参数相关状态位和视觉效果仍待模拟器验证 |
 | 延长憋气 | `0xD7261ADD945BD73A`；getter `0x05049640` | 组件 `+0x20` 指向限制数据，数据 `+0x1C` 为 float；没有实例数据时用 `0x00A78F00(CPed*)` 读取默认值；开启设 100000 秒 |
 | 护甲 | max `0x9B2B5774602469A3`，set `0xC3357AF4A6E5DEC9` | 遍历部位 0–5，按 float 上限补充；setter 参数为 Ped、float、部位 |
 | 穿墙 | freeze `0x294E68AB82610485`，frozen getter `0xA848BFF0F7C2B682`，collision `0xB7EC78A51FA7F137` | 冻结、禁碰撞、清速度，按镜头方向移动；恢复原碰撞及冻结状态 |

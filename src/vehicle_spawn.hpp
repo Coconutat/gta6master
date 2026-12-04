@@ -1,20 +1,33 @@
 #pragma once
 #include "i18n.hpp"
+#include "native_invoker.hpp"
 #include <cstddef>
 #include <string_view>
 
 namespace vehicle_spawn {
 bool available() noexcept;
+bool seat_available() noexcept;
+bool unlocked_spawn_available() noexcept;
+bool unlock_current_vehicle();
+bool unlock_pending() noexcept;
+bool warp_nearest_available() noexcept;
+bool warp_nearest_pending() noexcept;
+bool warp_into_nearest_vehicle();
+bool engine_condition(native_invoker::Entity vehicle, float& current, float& maximum) noexcept;
 bool busy() noexcept;
-std::size_t preset_count() noexcept;
+std::size_t preset_count();
 // Index 0 copies the occupied model; indices 1..N use the embedded catalog.
-const char* preset_name(std::size_t index, i18n::Language language) noexcept;
-const char* preset_internal_name(std::size_t index) noexcept;
+const char* preset_name(std::size_t index, i18n::Language language);
+const char* preset_internal_name(std::size_t index);
 std::size_t preset_category(std::size_t index) noexcept;
-bool preset_matches(std::size_t index, std::string_view search) noexcept;
+bool preset_matches(std::size_t index, std::string_view search);
 std::size_t category_count() noexcept;
 i18n::Text category_name(std::size_t category) noexcept;
-bool spawn(std::size_t preset, float distance);
+bool runtime_catalog_available() noexcept;
+bool runtime_catalog_refresh_pending() noexcept;
+std::size_t runtime_catalog_count();
+bool refresh_runtime_catalog();
+bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
 bool cancel();
 void tick(); // Script thread only.
 void shutdown(); // Script thread only; submitted requests remain owned by the game.

@@ -98,13 +98,15 @@ endif()
 
 install(TARGETS gta6master_app gta6master_cli gta6master_module RUNTIME DESTINATION .)
 install(FILES README.md README.zh-CN.md 使用说明.txt LICENSE DESTINATION .)
-install(FILES analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
-    analysis/vehicle-spawn-scarlett.md
+install(FILES analysis/pc-modifier-review.md analysis/pc-config-xrefs.tsv
+    analysis/native-analysis-scarlett-1.0.2.1.md
+    analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
+    analysis/vehicle-spawn-scarlett.md analysis/weapon-acquisition-scarlett.md
+    analysis/ps5-weapon-catalog.csv
     DESTINATION analysis)
 install(FILES examples/quick_actions.lua DESTINATION examples)
 install(FILES examples/native_invoke.lua DESTINATION examples)
 install(FILES examples/position_probe.lua DESTINATION examples)
-install(FILES examples/vehicle_flags.lua DESTINATION examples)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
 install(FILES LICENSE-Lua-5.4.txt DESTINATION .)

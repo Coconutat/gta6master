@@ -11,15 +11,25 @@ namespace world_features {
 struct WorldState {
     int hour{-1};
     int minute{-1};
+    int milliseconds_per_game_minute{-1};
     std::vector<std::uint32_t> weather_types;
 };
 
 bool clock_available() noexcept;
+bool clock_hold_enabled() noexcept;
+bool clock_pause_available() noexcept;
+bool clock_pause_enabled() noexcept;
+bool clock_speed_available() noexcept;
 bool time_scale_available() noexcept;
 bool weather_available() noexcept;
 void refresh();
 std::optional<WorldState> state();
 bool set_clock(int hour, int minute);
+bool set_clock_hold(bool enabled, int hour, int minute);
+bool set_clock_paused(bool paused);
+bool set_clock_speed(float multiplier);
+bool restore_clock_speed();
+void tick();
 bool set_time_scale(float scale);
 bool restore_time_scale();
 bool set_weather(std::uint32_t hash);
