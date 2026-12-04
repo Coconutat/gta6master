@@ -35,7 +35,7 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 | --- | --- | --- |
 | 禁止倒地 | `0xA95AB1D54ED7C88F`；组件 getter `0x050F21C0` | 记录组件 `+0x4AC` 低四位；恢复调用 `0x00EC7D40(component, state)`，不是一律恢复 true |
 | 隐身 | Scarlett setter `0x7CD027BC15860A21`，handler `0x03C08000`；visibility resolver RVA `0x04FF0CE0` | 更正旧草案中的 `0x37B27ED0E86B4B03`，它在 Scarlett 表中是 unnamed 且只有 Entity/bool 参数。当前实现以目标组件状态捕获/恢复，并检查写入读回；第二参数相关状态位和视觉效果仍待模拟器验证 |
-| 延长憋气 | `0xD7261ADD945BD73A`；getter `0x05049640` | 组件 `+0x20` 指向限制数据，数据 `+0x1C` 为 float；没有实例数据时用 `0x00A78F00(CPed*)` 读取默认值；开启设 100000 秒 |
+| 延长憋气 | `0xD7261ADD945BD73A`；getter `0x05049640` | 早期静态分析仅确认参数形状及读取路径，不能确认单位和合法范围。该控制已从产品移除，详见 [Scarlett Native audit](native-analysis-scarlett-1.0.2.1.md)。 |
 | 护甲 | max `0x9B2B5774602469A3`，set `0xC3357AF4A6E5DEC9` | 遍历部位 0–5，按 float 上限补充；setter 参数为 Ped、float、部位 |
 | 穿墙 | freeze `0x294E68AB82610485`，frozen getter `0xA848BFF0F7C2B682`，collision `0xB7EC78A51FA7F137` | 冻结、禁碰撞、清速度，按镜头方向移动；恢复原碰撞及冻结状态 |
 
@@ -60,7 +60,7 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 
 ## 载具资源与氮气部件
 
-- 燃油/电量：hash `0x27AF2B2CB362AC7B` → handler `0x04A90D90` → `0x05929C50` → `0x05929CE0`。最后遍历每个 `0x14` 字节的引擎资源单元，按容量乘传入比例，因此补满参数为 `1.0f`。
+- 车辆标量 Native `0x27AF2B2CB362AC7B`：早期分析把 type-18 记录更新解释成燃油/电量。后续 Scarlett 目标分析只确认 `{Vehicle,float}` ABI、`[0,1]` 范围和记录更新，没有确认字段语义或读回结果。因此产品已删除补油按钮，也从维修路径中移除该调用，详见 [Scarlett Native audit](native-analysis-scarlett-1.0.2.1.md)。
 - 防弹轮胎：hash `0xCAEF901A142F5B16`。getter `0x0515D910` 组件 `+0x10` 的 `0x20` 位表示不能爆胎；保存原状态，关闭或换车时恢复。
 - 氮气部件：类别 `0xCF237743`，部件 `0x587B20F4`。添加 hash `0xF8D9720AB9633C40`，移除 hash `0xBAF45734DD937C4E`。先查询原装部件，再提交一次替换，跨更新读取安装结果；超过 5 秒不确认则停止自动安装并请求恢复。
 - 原装部件读取：`0x01244DC0(uint32_t* out, uint32_t entityId, uint32_t category)`，内部使用 getter `0x04E681D0`。数量 `+0x304`、数组 `+0x308`；**Scarlett 条目值为 `+0x20`，PS5 为 `+0x1C`**。

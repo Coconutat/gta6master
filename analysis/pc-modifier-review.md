@@ -12,7 +12,7 @@
 
 | 优先级 | gta6master 当前实现 | PC DLL 中观察到的实现 | 建议 |
 | --- | --- | --- | --- |
-| 高 | 车辆维修曾只调用 `SET_VEHICLE_FIXED` | `0x18015F0F0` 还将油量/电量设为 `1.0f`，逐个检查六个轮胎并在修复后读回 | 当前维修会请求修复、补满可用的燃油/电量 Native，并完成爆胎轮胎读回。仍爆胎时给出未确认状态 |
+| 高 | 车辆维修曾只调用 `SET_VEHICLE_FIXED` | `0x18015F0F0` 还将油量/电量设为 `1.0f`，逐个检查六个轮胎并在修复后读回 | 当前维修请求 `SET_VEHICLE_FIXED`，修复爆胎轮胎并回读状态。未确认语义的标量 Native 不再作为燃油操作。仍爆胎时给出未确认状态 |
 | 高 | 玩家无敌此前只对一个 Ped 调用 `SET_ENTITY_INVINCIBLE` | `0x180105640` 每次重应用时对同一 Ped 调用 `SET_PLAYER_INVINCIBLE` 与 `SET_ENTITY_INVINCIBLE`，并监测 health state；`0x180107E70` 在恢复条件满足时对两个 Native 都传 false | 已补齐两个 Native 的开启、周期重应用、换角色清理和卸载恢复。Native 表确认两者均接收 `Entity ped, BOOL`。PC DLL 的 revive/health-state 监测仍未迁入，当前无敌效果还需运行时确认 |
 | 高 | Nitro 已按车辆部件读写 | `0x18016E410` 扫描四种 tracker id，要求 removable、队列可用和车辆 GUID，提交 `0xBAF45734DD937C4E` 后轮询部件状态；同一部件每 2 秒重试，最多 3 次 | Tracker 移除已接入，按车辆 GUID/内部实体 ID 跟踪，尊重 removable 标志并验证部件消失。当前构建版本的 component 布局仍要实机验证 |
 | 中 | 标点/保存地点传送有碰撞加载、连续就绪检查和移动后坐标确认 | `0x18014B200` 保留传送前位置以提供 undo | 已新增撤销上次成功传送，仅接受同一角色及实体仍存在的目标 |
@@ -32,7 +32,7 @@
 ## 已检查的维修细节
 
 - `0x18015F0F0` 先节流 1 秒，再验证车辆维修条件和车辆 GUID。
-- `0x562E51A9867EED7D` 是修复 Native。`0x27AF2B2CB362AC7B` 的 float 参数由 `0x18015F0F0` 调用点 `movss xmm1, dword_1801E1C68` 传入。IDA 读取该常量的字节并经 `int_convert` 确认位型 `0x3F800000`，即 IEEE-754 `1.0f`。Scarlett handler ABI 为 `{Vehicle,float}`，目标 worker 对 type-18 的 20-byte 记录列表执行比例更新；Native 表名称仍是 `guess`，燃油/电量在目标运行时的对应关系仍待读回验证。
+- `0x562E51A9867EED7D` 是修复 Native。PC DLL 还把 `1.0f` 传给 `0x27AF2B2CB362AC7B`，但 Scarlett 端只确认 `{Vehicle,float}` ABI、`[0,1]` 范围和 type-18 记录更新，字段语义没有确认。因此 gta6master 已从手动和自动维修中移除此调用，避免把未知的记录更新标成补满燃油或电量。
 - `0x180161890` 遍历轮胎索引 0–5，使用 `0x0522993D57192214(vehicle, tyre, false)` 查询爆胎状态，发现爆胎时调用 `0xE96DF8FD94B93678(vehicle, tyre)` 修复，再读一次状态。
 - 两个轮胎 Native 在本地 handler 表中分别对应 RVA `0x04A8AAF0` 和 `0x04A94CE0`。handler 映射用于 ABI 对照，不能替代运行时有效性检查。
 
@@ -53,11 +53,11 @@ IDA 中有成组菜单配置项、操作说明、状态文案和实现日志。�
 
 | 模块 | IDA 中可确认的功能 | gta6master 当前覆盖 | 移植判断 |
 | --- | --- | --- | --- |
-| 玩家生存 | 无敌/受伤状态复位、生命恢复、无限体力/呼吸、禁止布娃娃、落地保护、枪弹/火焰/爆炸/近战抗性、停止当前动作、脱困、防止被抓走、即时交互 | 生命/护甲恢复、无敌开关、单次恢复体力、无限体力、体力倍率、禁止布娃娃、防止被抓走、延长水下憋气、PC 同机制无限呼吸、脱困、穿墙 | 多数有 Native 或现有内存读取基础；落地保护需要健康状态监测，伤害抗性需状态读回/恢复流程，即时交互依赖版本特定 prompt 生命周期 |
+| 玩家生存 | 无敌/受伤状态复位、生命恢复、无限体力/呼吸、禁止布娃娃、落地保护、枪弹/火焰/爆炸/近战抗性、停止当前动作、脱困、防止被抓走、即时交互 | 生命/护甲恢复、无敌开关、单次恢复体力、无限体力、体力倍率、禁止布娃娃、防止被抓走、无限呼吸、脱困、穿墙 | 多数有 Native 或现有内存读取基础；落地保护需要健康状态监测，伤害抗性需状态读回/恢复流程，即时交互依赖版本特定 prompt 生命周期 |
 | 伙伴与 NPC | 保护另一主角、非致命模式、伙伴召回/传送、关系组修改与保存恢复、和平关系、呼叫/解散最多六名保镖 | 关系分数编辑、角色进度选择；新增按 64 位模型 key 创建并追踪最多八个 Ped 的基础入口 | 基础创建不包含 PC 的模型目录、关系组、武器 loadout、保镖任务或队伍恢复。和平关系和 NPC 关系组修改依赖动态 group registry。NPC 清理仅针对本工具记录的实体句柄 |
 | 人物状态/成长 | 饥饿/疲倦锁定、体型和技能属性、犯罪记录、恋爱关系保持、XP/升级、技能上限、故事外的游戏升级列表与逐级解锁 | 生命/体力/技能属性、犯罪记录、关系值 | 易写入存档的永久升级、XP 和库存奖励须拆分，逐项确定持久化效果和回滚能力 |
 | 警察与热度/收入 | 不增犯罪报告、静默商店/银行报警、清除/保持面部/服装/车辆/武器等识别记录、车辆热度、保持通缉值、游戏收入倍率 | 通缉星级与上限、清除通缉、永不通缉；PC 收入倍率没有对应 Scarlett 路由 | 永不通缉已迁入；HeatFx 按对象身份复核/恢复，收入倍率为永久保存且需目标交易回执，均未迁入 |
-| 车辆基础 | 修复、自动修复、防爆胎、发动机/刹车调校和重置、燃油/电量、清洁、扶正、车身修复、无敌、车辆解锁/换座/翻车、追踪器移除、速度表、自动驾驶 | 修复、燃油、清洁、扶正、无敌、防爆胎、Nitro、生成车辆 | 维修读回、自动修复、Tracker 与传送座位是最容易沿用当前架构的部分；调校/Mod 更改有完整目录但要核对部件类别与车型兼容 |
+| 车辆基础 | 修复、自动修复、防爆胎、发动机/刹车调校和重置、燃油/电量、清洁、扶正、车身修复、无敌、车辆解锁/换座/翻车、追踪器移除、速度表、自动驾驶 | 修复、清洁、扶正、无敌、防爆胎、Nitro、生成车辆 | 维修读回、自动维修、Tracker 与传送座位是最容易沿用当前架构的部分；调校/Mod 更改有完整目录但要核对部件类别与车型兼容 |
 | 车辆生成/改装 | 运行时车辆目录、生成配置、原车复制/重建且保留涂装和 Mod、车内生成、解锁生成、车身/车轮/灯光/内饰/涂装/性能 Mod 菜单、随机外观、进入最近载具 | 静态 329 车型候选、运行时目录只读刷新、生成后识别、生成后上车、进入最近载具及座位读回 | 动态目录 ABI 有目标 IDB 静态证据，但运行时目录内容和文本尚未验证；完整 Mod 商店需先恢复车型适配、稳定名称/分类和异步事务 |
 | 武器 | 获取/解锁、补弹、获取时弹药数量、弹药不耗尽、无需换弹、无限投掷物、无后坐力、无散射、全自动、Rapid fire、修改射速/弹道、爆炸/火焰弹、伤害倍率/一击、武器磨损/过热/掉落、武器 Mod、非致命 | 武器目录/获取、可配置获取数量、补弹、一个无限弹药开关 | `wep.ammo` 与 `wep.noreload` 是不同 PC 配置；Scarlett 当前单个 Native 同时改 inventory 与当前 weapon 标志，尚未证明可分开对应。全自动/无限投掷物依赖 PC weapon record，Rapid fire 依赖射击 hook；`wep.nooverheat/nowear/giveall` 当前仅见配置元数据，无行为路由。均不计作已迁入 |
 | 瞄准与射击 | 记忆/鼠标瞄准、目标骨骼/优先级/范围/预测、Silent/Magic、弹道标记/命中标记、去散布/瞬发 | 暂无 | 涉及渲染线程、镜头输入、射击 detour 与目标选择。应作为独立工程迁移，不能塞入 Native 菜单调用 |
@@ -152,7 +152,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 | 功能 | 变更 | 证据依据 |
 | --- | --- | --- |
 | 六部位护甲请求 | 玩家页逐项查询目标版部位数值，对非正值跳过，并向 0–5 号部位提交该数值。目标 Native handler 静态确认 GUID、float、int 和 float 返回的 ABI，目标 resolver 只检查索引上界，因此代码保持固定非负索引。目标 setter 读取记录首个 float 并按条件提交更新，但其字段名和比较的游戏语义尚未确认。界面和日志只报告已提交请求数量，不声称恢复已读回 | Scarlett handler RVA `0x04BCD1B0` / `0x04BD79E0`，实现 `0x144BE9730` / `0x144BE2480`，每部位记录 resolver `0x142B84B60`；具体解包和记录证据见 Native 分析文档 |
-| 载具维修 | `game_features::repair_current_vehicle` 调用目标 `SET_VEHICLE_FIXED`、可用时将标量 Native 设为 1.0，再检查 0–5 号轮胎，逐个修复爆胎并再次查询。轮胎 repair Native 的 Entity/index ABI 已由目标 handler 反汇编确认。自动维修新增提交后的轮胎与 type-18 状态读回日志；标量 Native 的名称仍为猜测，暂把燃油/电量结果列为待运行时确认 | PC `0x18015F0F0`、`0x180161890`、常量 `0x1801E1C68`；Scarlett handler `0x144A94CE0`、worker `0x144A9BD80`、component update `0x141363800` |
+| 载具维修 | `game_features::repair_current_vehicle` 调用目标 `SET_VEHICLE_FIXED`，检查 0–5 号轮胎，逐个修复爆胎并再次查询。自动维修提交后也读回轮胎与 type-18 状态。移除了语义未确认的 `{Vehicle,float}` 标量调用及单独的“补满燃油/电量”按钮 | PC `0x18015F0F0`、`0x180161890`、常量 `0x1801E1C68`；Scarlett handler `0x144A94CE0`、worker `0x144A9BD80`、component update `0x141363800` |
 | 清洁当前载具 | 载具页调用 `SET_VEHICLE_DIRT_LEVEL(vehicle, 0.0f)`。Scarlett IDA 观察到该 Native handler 接收 16-byte Vehicle Entity 和 float。当前目标 Native 清单没有对应 dirty-level getter，界面只报告请求已发送，不把清洁结果显示为读回确认 | PC 配置键 `veh.clean` 在 `0x180225658`，注册于 `0x18015CD00` 并由车辆菜单/worker 路径消费；目标 handler ABI 记录于 `analysis/native-analysis-scarlett-1.0.2.1.md` |
 | 自动维修 | 载具页新增可开关项。每 3 秒检查已确认的六个轮胎状态，发现爆胎立即修复；无爆胎时每 10 秒做一次周期维修。离开或切换车辆后重置计时 | PC DLL 的 `veh.autorepair` 配置项 `0x180225610`、状态读取 `0x180167E80` 和提交函数 `0x1801698C0` |
 | 移除追踪器 | 载具页新增操作。使用当前游戏版本的 mod component 枚举追踪器类别，只处理四个已确认 tracker id，尊重 removable 标志。提交移除后按车辆 GUID 和内部实体 ID 持续读回，2 秒重试一次，最多 3 次；车辆变化、读取失败和不可移除均显示不同结果 | `0x18016E410`、`0x1801616C0`；tracker 类别由 IDA `int_convert` 验证为 `0x8C570222` |
@@ -218,7 +218,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 2026-12-04 为补齐可迁移基础功能的 Native 证据，直接解析 SHA-256 与目标一致的 Scarlett PE，并以 Capstone 反汇编六部位护甲相关 handler、实现与记录 resolver。确认 `0x9B2B5774602469A3` 的 ABI 为 `{Entity, int32 part} -> float`，`0xC3357AF4A6E5DEC9` 为 `{Entity, float amount, int32 part} -> void`；记录 resolver 接受 part 0–5，查询读每条 24-byte 记录的 `+4`，setter 读取 `+0` 并按条件提交。字段语义与更新效果未由静态指令完全确定。gta6master 以固定非负索引提交，并不宣称 Native 无返回值的 setter 已完成。补充结论写入 Scarlett Native 分析和功能迁移矩阵。该操作没有改动 C++ 源码，因此沿用本轮已通过的 Release 构建和 CTest 2/2 结果；新文档内容仍需重新执行安装检查。没有模拟器目标用于验证实际护甲变化。
 
-2026-12-04 延伸审计当前实现所用的 weather、time-scale、vehicle-fuel、tyre-state 和 underwater-duration Native wrappers。根据 SHA 匹配的 Scarlett handler 指令，分别补录天气四参数 state setter、时间倍率单 float setter、燃油 `{Vehicle,float}` ABI 及 `[0,1]` 范围、轮胎查询 `{Vehicle,int,bool}->bool`、水下时长 `{Entity,float}` ABI。天气 worker 将两个 weather key 转为内部值并写入 state globals，燃油 worker 使用 component type 18 的记录列表。相关 Native 的 public name confidence 和实际游戏行为没有因此升级。更新了迁移矩阵来区分参数解包证据与游戏效果验证。无 C++ 变更。重新执行隔离 Release CTest 2/2 和安装，确认双侧分析文档含新增审计内容；无运行时模拟器进程。
+2026-12-04 延伸审计当前实现所用的 weather、time-scale、vehicle-scalar、tyre-state 和 underwater-duration Native wrappers。根据 SHA 匹配的 Scarlett handler 指令，分别补录天气四参数 state setter、时间倍率单 float setter、车辆标量 `{Vehicle,float}` ABI 及 `[0,1]` 范围、轮胎查询 `{Vehicle,int,bool}->bool`、水下时长 `{Entity,float}` ABI。天气 worker 将两个 weather key 转为内部值并写入 state globals，车辆标量 worker 使用 component type 18 的记录列表。相关 Native 的 public name confidence 和实际游戏行为没有因此升级。
 
 2026-12-04 使用目标可执行文件的 PE exception directory 自动确定函数范围，重新反汇编车辆完整修复、轮胎查询/修复、标量车辆更新和 type-18 聚合调用点。目标轮胎修复 Native 解码 `{Vehicle,int32}` 后经索引表定位轮子状态并进入组件更新函数；完整修复 Native 还会更新车辆组件的 `+0x268` 字段并走后续组件 worker。标量 Native `0x27AF...` 将 type-18 每个 20-byte 记录的第二 float 更新为第一 float 按请求比例缩放后的值，表名仍未确认，因此不把它宣称为已验证燃油 setter。type-18 汇总的 `(second-first)` 差值及 `sum(second)/sum(first)` 证明字段参与组件比例运算，但不单独证明字段语义；文档将当前解释标为工作模型，等待运行时样本。自动维修现在在请求后再次读取六个轮胎状态和发动机汇总，并把前后读数写入日志。Release 构建成功，CTest 2/2 通过，DLL SHA-256 为 `3C57D85A754C29E5B6AACBB7964AFB2C5B36B718E13218385CB028DAE2B1C9AF`。未检测到 Victory/GTA6 运行目标，维修效果和燃油读数待模拟器验证。
 
@@ -298,10 +298,10 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 - Scarlett handler `0x144BD54C0` 明确解出 float 参数 `+0x10`，将玩家 GUID 解析为实体，再取 component type 18 并调用 worker `0x145B7EF60`。该 worker 拒绝 NaN/超范围值，解析体力相关子对象后传入下一层更新 helper。Native TSV 将 `SET_PED_STAMINA_FULL_FRACTION` 标为 confirmed，签名 `Entity ped, float fraction`。gta6master 新增独立“无限体力”开关，以 500 ms 周期对当前角色请求 fraction `1.0`，玩家切换后立即对新 Ped 应用；关闭仅停止后续补充，不尝试回写体力值。原单次“恢复体力”按钮仍然保留。
 - **迁移状态：已实现，PC 调度周期与 Native hash 已由 IDA 数据和 Scarlett Native 表交叉确认；实际奔跑、游泳、攀爬时的消耗表现和角色切换效果仍需模拟器验证。**
 
-### PC 无限呼吸与当前延长憋气
+### PC 无限呼吸迁移与延长憋气移除
 
 - 本轮通过 PC IDA 的配置键 `pl.breath`、菜单注册函数 `0x180147F60`、更新 worker `0x180144F60` 和状态读取器 `0x180147CC0` 核对。PC 文案明确是“空气不会耗尽”，不修改最大憋气秒数；worker 读取 component type 26 的当前水下计时，在计时大于 0.25 秒且满足间隔时调用 Native `0x16CA1E254AE061BD`，参数为当前玩家 Ped 与 `100.0f`，随后必须重新读取计时并确认降至 `0.05` 秒以内。游戏原生最大憋气时间来自独立全局，仅用于确认玩家已经超过正常时限仍可持续潜水。连续三次 Native 请求未能降低计时会关闭本次功能并报告失败，跟踪状态不可读时等待而不写入。
-- 当前 gta6master 的 `LongBreath` 仍是另一个可选功能，它使用 `0xD7261ADD945BD73A` 将最大憋气时间设为 `100000.0f`，并在关闭时恢复读取到的原值。PC 的“无限呼吸”现已另行迁入：启用后只在目标 component type 26 的水下计时超过 `0.25` 秒时调用 `0x16CA1E254AE061BD(false, 100.0f)`，每次请求立即从同一版目标 resolver 返回的 component `+0x5F14` 读回；读数降至 `0.05` 秒以内才报告确认，连续三次失败会自动停止。读取前校验实体 resolver 和 component resolver，后者需匹配 34-byte 版本签名。Scarlett IDA 反编译确认 handler ABI 为 `BOOL, float`，worker `0x144514AE0` 通过当前玩家的 component type 26 把 `+0x5F14` 计时写为零。**迁移状态：代码已迁入，PC 调用参数与目标 ABI/写入字段已由两侧 IDA 交叉确认；水下持续效果与角色切换仍需模拟器运行验证。**
+- `LongBreath` 曾把最大憋气时间设置为 `100000.0f`，但目标 ABI 的单位和范围未确认，现已从菜单和实现中删除。单次“补充燃油/电量”也曾直接调用 unnamed hash，且没有结果读回，因此从菜单和 trainer API 删除。PC 的“无限呼吸”功能保留，启用后只在目标 component type 26 的水下计时超过 `0.25` 秒时调用 `0x16CA1E254AE061BD(false, 100.0f)`，每次请求立即从同一版目标 resolver 返回的 component `+0x5F14` 读回；读数降至 `0.05` 秒以内才报告确认，连续三次失败会自动停止。读取前校验实体 resolver 和 component resolver，后者需匹配 34-byte 版本签名。Scarlett IDA 反编译确认 handler ABI 为 `BOOL, float`，worker `0x144514AE0` 通过当前玩家的 component type 26 把 `+0x5F14` 计时写为零。**迁移状态：代码已迁入，PC 调用参数与目标 ABI/写入字段已由两侧 IDA 交叉确认；水下持续效果与角色切换仍需模拟器运行验证。**
 
 ### 任务目标与准星传送
 
@@ -354,7 +354,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 ### 自动维修周期
 
-- `veh.autorepair` 的配置索引在 `0x18015CD00` 注册，设置后由 `0x1801677C0` 复制到运行状态。主车辆 tick `0x1801601E0` 每 3 秒调用 `0x180167E80` 汇总 component type 18 中最多 16 个 20-byte 记录的两组 float；若一组总量乘 `0.999` 后仍大于另一组，就判为受损并调用 `0x1801698C0`。无受损读数时 10 秒周期仍会维修。`0x1801698C0` 验证车辆后调用 `SET_VEHICLE_FIXED`、设置燃油为 1.0，并调用轮胎修复路径 `0x180161890`。
+- `veh.autorepair` 的配置索引在 `0x18015CD00` 注册，设置后由 `0x1801677C0` 复制到运行状态。主车辆 tick `0x1801601E0` 每 3 秒调用 `0x180167E80` 汇总 component type 18 中最多 16 个 20-byte 记录的两组 float；若一组总量乘 `0.999` 后仍大于另一组，就判为受损并调用 `0x1801698C0`。无受损读数时 10 秒周期仍会维修。PC `0x1801698C0` 验证车辆后调用 `SET_VEHICLE_FIXED`、设置燃油为 1.0，并调用轮胎修复路径 `0x180161890`。gta6master 自动维修调用 `SET_VEHICLE_FIXED` 和轮胎 repair Native，并回读轮胎与 type-18 状态；未命名标量 Native 已移除。
 - 当前目标 IDB 确认 Scarlett 的组件表访问器 `0x144E681D0` 使用 entity handle 的 slot/generation、组件索引表和 component page/stride 表解析动态组件。源码 `component_by_type` 所用的 Scarlett RVA `0x0ABBDFF0`、`0x0ABBDfe4`、`0x0ABBE000` 与 `0x14006D460` 对 component index 3 的访问方式相符，说明通用表寻址模型方向一致。
 - Scarlett 调用点 `0x14012A890` 从 type-18 component `+196` 读取记录数、`+200` 读取数组，并调用 `0x14012A940` 按 20-byte stride 遍历每条记录的两个 float。聚合 helper `0x144E68650` 计算 `max(0, second-first)`，支持目标字段 `+0=current, +4=maximum`；`0x144E68600` 计算第二字段合计除以第一字段合计，但该比值本身不能给字段命名。PC DLL 的 `0x180167E80` 读取同类数组时把 `+0` 累计值输出为 maximum、`+4` 累计值输出为 current，PC/Scarlett 字段顺序不同。gta6master 使用 Scarlett 自身顺序。**迁移状态：Scarlett type-18 列表 ABI 与字段顺序已有目标调用点交叉确认；这些记录是否覆盖所有会影响维修的损伤种类，以及提前触发体验仍需模拟器读回验证。** 数值不可读或记录数超过目标读取器上限时仍走 10 秒维修兜底。
 ### Scarlett 车辆锁状态与热启动 Native

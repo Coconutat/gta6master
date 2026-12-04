@@ -28,13 +28,12 @@ constexpr std::uint64_t set_entity_proofs = 0x9076F4470511F663;
 constexpr std::uint64_t get_entity_can_be_damaged = 0x0D0FFA028A20618C;
 constexpr std::uint64_t set_vehicle_fixed = 0x562E51A9867EED7D;
 constexpr std::uint64_t set_entity_visible = 0x7CD027BC15860A21;
-constexpr std::uint64_t ragdoll = 0xA95AB1D54ED7C88F, breath = 0xD7261ADD945BD73A;
+constexpr std::uint64_t ragdoll = 0xA95AB1D54ED7C88F;
 constexpr std::uint64_t refill_breath = 0x16CA1E254AE061BD;
 constexpr std::uint64_t set_ped_guard_flags = 0x988D727BD996A138;
 constexpr std::uint64_t clear_ped_guard_flags = 0x302FF5B42792EFE0;
 constexpr std::uint64_t tyres = 0xCAEF901A142F5B16;
 constexpr std::uint64_t armour_max = 0x9B2B5774602469A3, armour_set = 0xC3357AF4A6E5DEC9;
-constexpr std::uint64_t fuel_set = 0x27AF2B2CB362AC7B;
 constexpr std::uint64_t focus = 0x99BABF1DDA091077, clear_focus = 0x1B6C104179335083;
 constexpr std::uint64_t collision_request = 0xAF2E76B07C5728E9, collision_ready = 0xEC63BA54940423B9;
 constexpr std::uint64_t ground_query = 0x9CE61954D5D63565;
@@ -65,7 +64,6 @@ struct Applied {
     Entity entity{};
     bool active{};
     bool flag{};
-    float number{};
     int state{};
     unsigned failures{};
 };
@@ -489,17 +487,6 @@ RagdollRestoreResult restore_ragdoll(Entity guid, int state) noexcept {
     }
     return RagdollRestoreResult::Failed;
 }
-bool breath_limit(Entity guid, float& limit) noexcept {
-    const auto comp = component(guid, 0x05049640);
-    std::uintptr_t data{};
-    if (comp && read(comp + 0x20, data) && read(data ? data + 0x1C : 0, limit)) return std::isfinite(limit);
-    const auto entity = resolve(guid);
-    if (!entity || !executable(0x00A78F00)) return false;
-    __try {
-        limit = reinterpret_cast<float (*)(void*)>(game_image_base() + 0x00A78F00)(reinterpret_cast<void*>(entity));
-        return std::isfinite(limit);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-}
 std::uintptr_t proof_component(Entity guid) noexcept {
     const auto entity = resolve(guid);
     if (!entity || !executable(0x0157B710)) return 0;
@@ -649,7 +636,6 @@ void auto_repair_tick(Entity vehicle) {
         now - auto_repair_last_repair < 10000) return;
 
     invoke<void>(set_vehicle_fixed, vehicle);
-    if (find_handler(fuel_set)) invoke<void>(fuel_set, vehicle, 1.0f);
     for (std::size_t tyre = 0; tyre < burst.size(); ++tyre)
         if (burst[tyre]) invoke<void>(tracker_tyre_fix, vehicle, static_cast<std::int32_t>(tyre));
     auto_repair_last_repair = now;
@@ -825,7 +811,6 @@ void restore_one(Toggle feature) {
             if (!set_visibility(state.entity, state.flag))
                 gta6master_log::write("Entity visibility restoration could not be confirmed.");
             break;
-        case Toggle::LongBreath: invoke<void>(breath, state.entity, state.number); break;
         case Toggle::NoRagdoll: {
             const auto result = restore_ragdoll(state.entity, state.state);
             if (result == RagdollRestoreResult::StateChanged)
@@ -862,7 +847,6 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
     case Toggle::NoRagdoll: {
         return read_ragdoll_state(entity, state.state);
     }
-    case Toggle::LongBreath: if (!breath_limit(entity, state.number)) return false; break;
     case Toggle::BulletproofTyres: {
         const auto comp = component(entity, 0x0515D910);
         std::uint32_t flags{};
@@ -1042,7 +1026,6 @@ bool available(Toggle feature) noexcept {
     switch (feature) {
     case Toggle::NoRagdoll: return handlers({ragdoll}) && ragdoll_routes_match();
     case Toggle::Invisible: return handlers({set_entity_visible}) && visibility_component_resolver_matches();
-    case Toggle::LongBreath: return handlers({breath}) && executable(0x05049640) && executable(0x00A78F00);
     case Toggle::InfiniteBreath: return handlers({refill_breath, exists}) &&
         executable(0x007BA630) && breath_component_resolver_matches();
     case Toggle::NoGrab: return handlers({set_ped_guard_flags, clear_ped_guard_flags, exists}) &&
@@ -1110,18 +1093,6 @@ bool refill_armour() {
         }
         gta6master_log::write("Armour refill requested for " + std::to_string(parts) + " body parts.");
         return parts ? Text::ArmourSent : Text::ArmourUnavailable;
-    });
-}
-bool fuel_available() noexcept { return handlers({player, current_vehicle, fuel_set}); }
-bool refill_fuel() {
-    if (!fuel_available()) return false;
-    return game_features::queue_action(Text::ActionQueued, [] {
-        const auto ped = invoke<Ped>(player, 0);
-        if (!ped.IsValid()) return Text::LocalPlayerNotReady;
-        const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
-        if (!vehicle.IsValid()) return Text::VehicleRequired;
-        invoke<void>(fuel_set, vehicle, 1.0f);
-        return Text::VehicleActionSent;
     });
 }
 bool tracker_available() noexcept {
@@ -1289,7 +1260,6 @@ void tick() {
             if (!set_visibility(target, false))
                 gta6master_log::write("Entity invisibility could not be confirmed after Native call.");
             break;
-        case Toggle::LongBreath: invoke<void>(breath, target, 100000.0f); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
         case Toggle::VehicleInvincible: {
             const auto now = GetTickCount64();

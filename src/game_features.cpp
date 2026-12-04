@@ -47,15 +47,28 @@ constexpr std::uint64_t kSetEntityCoords = 0x53E25C7ADC65CCAE;
 constexpr std::uint64_t kGetEntityHealth = 0x158C3F087DC97878;
 constexpr std::uint64_t kGetPedMaxHealth = 0x17CDB10CB8FF5BE9;
 constexpr std::uint64_t kSetEntityHealth = 0x742054EA53D89812;
+constexpr std::uint64_t kClearPedBloodDamage = 0x5A5BA7E8701DD98A;
+constexpr std::uint64_t kClearPedWetness = 0x255BC181638DF889;
+constexpr std::uint64_t kSetPedMoveRateOverride = 0x5AF5C62EF7A407F0;
+constexpr std::uint64_t kSetEntityHasGravity = 0x5EF7C058F31248D7;
 constexpr std::uint64_t kSetVehicleFixed = 0x562E51A9867EED7D;
-constexpr std::uint64_t kSetVehicleFuel = 0x27AF2B2CB362AC7B;
 constexpr std::uint64_t kIsVehicleTyreBurst = 0x0522993D57192214;
 constexpr std::uint64_t kSetVehicleTyreFixed = 0xE96DF8FD94B93678;
 constexpr std::uint64_t kRefillAmmoInCurrentPedWeapon = 0x543FAA0BF5D54848;
 constexpr std::uint64_t kIsWeaponValid = 0xA30CCB4C6C838EE9;
 constexpr std::uint64_t kHasPedGotWeapon = 0x770BD74372134FD0;
+constexpr std::uint64_t kGetCurrentPedWeapon = 0x465FE2ABC5781BB4;
+constexpr std::uint64_t kSetCurrentPedWeapon = 0xAB6883F352096D4D;
 constexpr std::uint64_t kDoesEntityExist = 0xD1F0E9882BD42914;
 constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EB;
+constexpr std::uint64_t kSetVehicleDoorOpen = 0x5B98DBEDAAF31C6D;
+constexpr std::uint64_t kSetVehicleDoorsShut = 0xA4EE0DA55B00329B;
+constexpr std::uint64_t kSetVehicleLights = 0x6AD351829D60F5F1;
+constexpr std::uint64_t kSetVehicleIndicatorLights = 0x1561A233A564614A;
+constexpr std::uint64_t kSetVehicleInteriorLight = 0x0A0EB658A09199B2;
+constexpr std::uint64_t kSetVehicleExtra = 0xADABD80B915ED8C2;
+constexpr std::uint64_t kIsVehicleExtraTurnedOn = 0xDAE82BAE3137EEBD;
+constexpr std::uint64_t kSetVehicleGravity = 0x588ADBCC60B33179;
 constexpr std::uint64_t kSetVehicleDirtLevel = 0x116EA2F58A73CB9F;
 constexpr std::uint64_t kGetEntityRotation = 0x3CD34B701F635079;
 constexpr std::uint64_t kSetEntityRotation = 0x0121BBE16337CEB2;
@@ -114,6 +127,20 @@ std::atomic<bool> g_health_refresh_pending{};
 std::mutex g_health_mutex;
 std::optional<PlayerHealth> g_health;
 ULONGLONG g_health_updated_at{};
+std::atomic<bool> g_wanted_refresh_pending{};
+std::mutex g_wanted_level_mutex;
+std::optional<int> g_wanted_level;
+ULONGLONG g_wanted_level_updated_at{};
+std::atomic<float> g_move_rate_multiplier{1.5f};
+std::atomic<bool> g_fast_run_enabled{};
+std::atomic<bool> g_fast_run_pending{};
+native_invoker::Ped g_fast_run_ped{};
+std::atomic<bool> g_no_gravity_enabled{};
+std::atomic<bool> g_no_gravity_pending{};
+native_invoker::Ped g_no_gravity_ped{};
+std::atomic<bool> g_vehicle_no_gravity_enabled{};
+std::atomic<bool> g_vehicle_no_gravity_pending{};
+native_invoker::Entity g_no_gravity_vehicle{};
 std::atomic<bool> g_infinite_ammo_enabled{};
 std::atomic<bool> g_infinite_stamina_enabled{};
 native_invoker::Ped g_infinite_stamina_ped{};
@@ -157,6 +184,16 @@ bool handlers_available(std::initializer_list<std::uint64_t> hashes) noexcept {
 
 bool owns_weapon(native_invoker::Ped ped, std::uint32_t weapon) noexcept {
     return native_invoker::invoke<bool>(kHasPedGotWeapon, ped, weapon, std::int32_t{0}, false);
+}
+
+bool read_current_weapon(native_invoker::Ped ped, std::uint32_t& weapon) noexcept {
+    weapon = 0;
+    return native_invoker::invoke<bool>(kGetCurrentPedWeapon, ped, &weapon, std::int32_t{0}, false);
+}
+
+void select_weapon(native_invoker::Ped ped, std::uint32_t weapon) noexcept {
+    native_invoker::invoke<void>(kSetCurrentPedWeapon, ped, weapon, true,
+        std::int32_t{0}, false, false, std::int32_t{4});
 }
 
 // Matches the raw weapon request passed by the Scarlett caller at RVA 0x0333C65C8.
@@ -320,6 +357,12 @@ void update_health(std::optional<PlayerHealth> health) {
     g_health_updated_at = GetTickCount64();
 }
 
+void update_wanted_level(std::optional<int> level) {
+    std::lock_guard lock(g_wanted_level_mutex);
+    g_wanted_level = level;
+    g_wanted_level_updated_at = GetTickCount64();
+}
+
 bool cash_functions_available(std::uintptr_t base) noexcept {
     if (!base) return false;
     for (const auto rva : {kGetLocalPlayerInventory, kGetInventoryItemDef,
@@ -477,6 +520,52 @@ void tick() {
     player_progress::tick();
     trainer_features::tick();
     tick_weapon_acquisition();
+    if (!g_stopping && g_fast_run_enabled.load(std::memory_order_acquire)) {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+            if (g_fast_run_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_fast_run_ped))
+                native_invoker::invoke<void>(kSetPedMoveRateOverride, g_fast_run_ped, 1.0f);
+            g_fast_run_ped = {};
+        } else {
+            if (g_fast_run_ped.IsValid() && !(ped == g_fast_run_ped) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_fast_run_ped))
+                native_invoker::invoke<void>(kSetPedMoveRateOverride, g_fast_run_ped, 1.0f);
+            native_invoker::invoke<void>(kSetPedMoveRateOverride, ped,
+                g_move_rate_multiplier.load(std::memory_order_acquire));
+            g_fast_run_ped = ped;
+        }
+    }
+    if (!g_stopping && g_no_gravity_enabled.load(std::memory_order_acquire)) {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
+            if (g_no_gravity_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_ped))
+                native_invoker::invoke<void>(kSetEntityHasGravity, g_no_gravity_ped, true);
+            g_no_gravity_ped = {};
+        } else {
+            if (g_no_gravity_ped.IsValid() && !(ped == g_no_gravity_ped) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_ped))
+                native_invoker::invoke<void>(kSetEntityHasGravity, g_no_gravity_ped, true);
+            native_invoker::invoke<void>(kSetEntityHasGravity, ped, false);
+            g_no_gravity_ped = ped;
+        }
+    }
+    if (!g_stopping && g_vehicle_no_gravity_enabled.load(std::memory_order_acquire)) {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        const auto vehicle = ped.IsValid() ?
+            native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false) : native_invoker::Entity{};
+        if (!vehicle.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, vehicle)) {
+            if (g_no_gravity_vehicle.IsValid() &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_vehicle))
+                native_invoker::invoke<void>(kSetVehicleGravity, g_no_gravity_vehicle, true);
+            g_no_gravity_vehicle = {};
+        } else {
+            if (g_no_gravity_vehicle.IsValid() && !(vehicle == g_no_gravity_vehicle) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_vehicle))
+                native_invoker::invoke<void>(kSetVehicleGravity, g_no_gravity_vehicle, true);
+            native_invoker::invoke<void>(kSetVehicleGravity, vehicle, false);
+            g_no_gravity_vehicle = vehicle;
+        }
+    }
     if (!g_stopping && g_invincibility_enabled.load(std::memory_order_acquire) &&
         !g_invincibility_request_pending.load(std::memory_order_acquire)) {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
@@ -539,6 +628,24 @@ bool shutdown() {
     if (!native_invoker::ready()) return true;
     if (!native_invoker::queue([] {
         g_stopping = true;
+        if (g_fast_run_enabled.exchange(false, std::memory_order_acq_rel) &&
+            g_fast_run_ped.IsValid() && native_invoker::find_handler(kSetPedMoveRateOverride) &&
+            native_invoker::invoke<bool>(kDoesEntityExist, g_fast_run_ped))
+            native_invoker::invoke<void>(kSetPedMoveRateOverride, g_fast_run_ped, 1.0f);
+        g_fast_run_ped = {};
+        g_fast_run_pending.store(false, std::memory_order_release);
+        if (g_no_gravity_enabled.exchange(false, std::memory_order_acq_rel) &&
+            g_no_gravity_ped.IsValid() && native_invoker::find_handler(kSetEntityHasGravity) &&
+            native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_ped))
+            native_invoker::invoke<void>(kSetEntityHasGravity, g_no_gravity_ped, true);
+        g_no_gravity_pending.store(false, std::memory_order_release);
+        g_no_gravity_ped = {};
+        if (g_vehicle_no_gravity_enabled.exchange(false, std::memory_order_acq_rel) &&
+            g_no_gravity_vehicle.IsValid() && native_invoker::find_handler(kSetVehicleGravity) &&
+            native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_vehicle))
+            native_invoker::invoke<void>(kSetVehicleGravity, g_no_gravity_vehicle, true);
+        g_vehicle_no_gravity_pending.store(false, std::memory_order_release);
+        g_no_gravity_vehicle = {};
         g_infinite_stamina_enabled.store(false, std::memory_order_release);
         g_infinite_stamina_ped = {};
         if (g_invincibility_enabled.exchange(false, std::memory_order_acq_rel)) {
@@ -587,6 +694,62 @@ bool set_vehicle_engine(bool enabled) {
     return queue_vehicle_action(Text::ActionQueued, [enabled](auto vehicle) {
         native_invoker::invoke<void>(kSetVehicleEngineOn, vehicle, enabled, true, false);
         return Text::VehicleActionSent;
+    });
+}
+
+bool vehicle_lights_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleLights});
+}
+
+bool set_vehicle_lights(int mode) {
+    if (mode < 0 || mode > 3 || !vehicle_lights_available()) return false;
+    return queue_vehicle_action(Text::VehicleLightsQueued, [mode](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleLights, vehicle, mode);
+        return Text::VehicleLightsSent;
+    });
+}
+
+bool vehicle_doors_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn,
+        kSetVehicleDoorOpen, kSetVehicleDoorsShut});
+}
+
+bool open_vehicle_doors() {
+    if (!vehicle_doors_available()) return false;
+    return queue_vehicle_action(Text::VehicleDoorsQueued, [](native_invoker::Entity vehicle) {
+        for (std::int32_t door = 0; door < 6; ++door)
+            native_invoker::invoke<void>(kSetVehicleDoorOpen, vehicle, door, false, true);
+        return Text::VehicleDoorsOpened;
+    });
+}
+
+bool close_vehicle_doors() {
+    if (!vehicle_doors_available()) return false;
+    return queue_vehicle_action(Text::VehicleDoorsQueued, [](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleDoorsShut, vehicle, true);
+        return Text::VehicleDoorsClosed;
+    });
+}
+
+bool vehicle_lighting_controls_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn,
+        kSetVehicleIndicatorLights, kSetVehicleInteriorLight});
+}
+
+bool set_vehicle_hazards(bool enabled) {
+    if (!vehicle_lighting_controls_available()) return false;
+    return queue_vehicle_action(Text::VehicleHazardsQueued, [enabled](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleIndicatorLights, vehicle, false, enabled);
+        native_invoker::invoke<void>(kSetVehicleIndicatorLights, vehicle, true, enabled);
+        return enabled ? Text::VehicleHazardsEnabled : Text::VehicleHazardsDisabled;
+    });
+}
+
+bool set_vehicle_interior_light(bool enabled) {
+    if (!vehicle_lighting_controls_available()) return false;
+    return queue_vehicle_action(Text::VehicleInteriorLightQueued, [enabled](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleInteriorLight, vehicle, enabled);
+        return enabled ? Text::VehicleInteriorLightEnabled : Text::VehicleInteriorLightDisabled;
     });
 }
 
@@ -682,6 +845,79 @@ bool upright_current_vehicle() {
             std::to_string(actual.z));
         return Text::VehicleUprightApplied;
     });
+}
+
+bool vehicle_extra_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn,
+        kIsVehicleExtraTurnedOn, kSetVehicleExtra});
+}
+
+bool toggle_vehicle_extra(int extra_id) {
+    constexpr int maximum_extra_id = 14;
+    if (extra_id < 0 || extra_id > maximum_extra_id || !vehicle_extra_available()) return false;
+    return queue_vehicle_action(Text::VehicleExtraQueued, [extra_id](native_invoker::Entity vehicle) {
+        const bool was_enabled = native_invoker::invoke<bool>(kIsVehicleExtraTurnedOn, vehicle, extra_id);
+        native_invoker::invoke<void>(kSetVehicleExtra, vehicle, extra_id, was_enabled);
+        const bool is_enabled = native_invoker::invoke<bool>(kIsVehicleExtraTurnedOn, vehicle, extra_id);
+        if (is_enabled == was_enabled) {
+            gta6master_log::write("Vehicle extra toggle was not confirmed. extra_id=" +
+                std::to_string(extra_id) + ", before=" + (was_enabled ? "on" : "off") +
+                ", after=" + (is_enabled ? "on" : "off"));
+            return Text::VehicleExtraUnconfirmed;
+        }
+        gta6master_log::write("Vehicle extra toggled and read back. extra_id=" +
+            std::to_string(extra_id) + ", enabled=" + (is_enabled ? "yes" : "no"));
+        return is_enabled ? Text::VehicleExtraEnabled : Text::VehicleExtraDisabled;
+    });
+}
+
+bool vehicle_no_gravity_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kDoesEntityExist, kSetVehicleGravity});
+}
+
+bool vehicle_no_gravity_enabled() noexcept {
+    return g_vehicle_no_gravity_enabled.load(std::memory_order_acquire);
+}
+
+bool vehicle_no_gravity_pending() noexcept {
+    return g_vehicle_no_gravity_pending.load(std::memory_order_acquire);
+}
+
+bool set_vehicle_no_gravity_enabled(bool enabled) {
+    if (!vehicle_no_gravity_available()) return false;
+    bool expected = false;
+    if (!g_vehicle_no_gravity_pending.compare_exchange_strong(expected, true, std::memory_order_acq_rel))
+        return false;
+    if (enabled == g_vehicle_no_gravity_enabled.load(std::memory_order_acquire)) {
+        g_vehicle_no_gravity_pending.store(false, std::memory_order_release);
+        return true;
+    }
+    bool queued = false;
+    if (enabled) {
+        queued = queue_player_action("Vehicle no gravity", Text::VehicleNoGravityEnabling,
+            [](native_invoker::Ped ped) {
+                const auto vehicle = native_invoker::invoke<native_invoker::Entity>(
+                    kGetVehiclePedIsIn, ped, false);
+                if (!vehicle.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, vehicle))
+                    return Text::VehicleRequired;
+                g_no_gravity_vehicle = vehicle;
+                g_vehicle_no_gravity_enabled.store(true, std::memory_order_release);
+                g_vehicle_no_gravity_pending.store(false, std::memory_order_release);
+                return Text::VehicleNoGravityEnabled;
+            });
+    } else {
+        queued = queue_action(Text::VehicleNoGravityDisabling, [] {
+            g_vehicle_no_gravity_enabled.store(false, std::memory_order_release);
+            if (g_no_gravity_vehicle.IsValid() &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_vehicle))
+                native_invoker::invoke<void>(kSetVehicleGravity, g_no_gravity_vehicle, true);
+            g_no_gravity_vehicle = {};
+            g_vehicle_no_gravity_pending.store(false, std::memory_order_release);
+            return Text::VehicleNoGravityDisabled;
+        });
+    }
+    if (!queued) g_vehicle_no_gravity_pending.store(false, std::memory_order_release);
+    return queued;
 }
 
 bool location_controls_available() noexcept {
@@ -841,6 +1077,111 @@ bool restore_health() {
     });
 }
 
+bool player_clean_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist,
+        kClearPedBloodDamage, kClearPedWetness});
+}
+
+bool clean_player() {
+    if (!player_clean_available()) return false;
+    return queue_player_action("Clean player", Text::PlayerCleanQueued, [](native_invoker::Ped ped) {
+        if (!native_invoker::invoke<bool>(kDoesEntityExist, ped)) return Text::LocalPlayerNotReady;
+        native_invoker::invoke<void>(kClearPedBloodDamage, ped);
+        native_invoker::invoke<void>(kClearPedWetness, ped);
+        gta6master_log::write("Requested removal of player blood damage and wetness.");
+        return Text::PlayerCleanSent;
+    });
+}
+
+bool move_rate_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetPedMoveRateOverride});
+}
+
+bool fast_run_enabled() noexcept {
+    return g_fast_run_enabled.load(std::memory_order_acquire);
+}
+
+bool fast_run_pending() noexcept {
+    return g_fast_run_pending.load(std::memory_order_acquire);
+}
+
+void set_move_rate_multiplier(float multiplier) noexcept {
+    if (std::isfinite(multiplier) && multiplier >= 0.2f && multiplier <= 5.0f)
+        g_move_rate_multiplier.store(multiplier, std::memory_order_release);
+}
+
+bool set_fast_run_enabled(bool enabled) {
+    if (!move_rate_available()) return false;
+    bool expected = false;
+    if (!g_fast_run_pending.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
+    if (enabled == g_fast_run_enabled.load(std::memory_order_acquire)) {
+        g_fast_run_pending.store(false, std::memory_order_release);
+        return true;
+    }
+    bool queued = false;
+    if (enabled) {
+        queued = queue_player_action("Fast run", Text::FastRunEnabling, [](native_invoker::Ped ped) {
+            g_fast_run_ped = ped;
+            g_fast_run_enabled.store(true, std::memory_order_release);
+            g_fast_run_pending.store(false, std::memory_order_release);
+            return Text::FastRunEnabled;
+        });
+    } else {
+        queued = queue_action(Text::FastRunDisabling, [] {
+            g_fast_run_enabled.store(false, std::memory_order_release);
+            if (g_fast_run_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_fast_run_ped))
+                native_invoker::invoke<void>(kSetPedMoveRateOverride, g_fast_run_ped, 1.0f);
+            g_fast_run_ped = {};
+            g_fast_run_pending.store(false, std::memory_order_release);
+            return Text::FastRunDisabled;
+        });
+    }
+    if (!queued) g_fast_run_pending.store(false, std::memory_order_release);
+    return queued;
+}
+
+bool no_gravity_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetEntityHasGravity});
+}
+
+bool no_gravity_enabled() noexcept {
+    return g_no_gravity_enabled.load(std::memory_order_acquire);
+}
+
+bool no_gravity_pending() noexcept {
+    return g_no_gravity_pending.load(std::memory_order_acquire);
+}
+
+bool set_no_gravity_enabled(bool enabled) {
+    if (!no_gravity_available()) return false;
+    bool expected = false;
+    if (!g_no_gravity_pending.compare_exchange_strong(expected, true, std::memory_order_acq_rel)) return false;
+    if (enabled == g_no_gravity_enabled.load(std::memory_order_acquire)) {
+        g_no_gravity_pending.store(false, std::memory_order_release);
+        return true;
+    }
+    bool queued = false;
+    if (enabled) {
+        queued = queue_player_action("No gravity", Text::NoGravityEnabling, [](native_invoker::Ped ped) {
+            g_no_gravity_ped = ped;
+            g_no_gravity_enabled.store(true, std::memory_order_release);
+            g_no_gravity_pending.store(false, std::memory_order_release);
+            return Text::NoGravityEnabled;
+        });
+    } else {
+        queued = queue_action(Text::NoGravityDisabling, [] {
+            g_no_gravity_enabled.store(false, std::memory_order_release);
+            if (g_no_gravity_ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, g_no_gravity_ped))
+                native_invoker::invoke<void>(kSetEntityHasGravity, g_no_gravity_ped, true);
+            g_no_gravity_ped = {};
+            g_no_gravity_pending.store(false, std::memory_order_release);
+            return Text::NoGravityDisabled;
+        });
+    }
+    if (!queued) g_no_gravity_pending.store(false, std::memory_order_release);
+    return queued;
+}
+
 bool vehicle_repair_available() noexcept {
     return native_invoker::ready() &&
         native_invoker::find_handler(kGetPlayerPed) &&
@@ -863,8 +1204,6 @@ bool repair_current_vehicle() {
             return Text::VehicleRequired;
         }
         native_invoker::invoke<void>(kSetVehicleFixed, vehicle);
-        const bool fuel_refilled = native_invoker::find_handler(kSetVehicleFuel) != nullptr;
-        if (fuel_refilled) native_invoker::invoke<void>(kSetVehicleFuel, vehicle, 1.0f);
         std::uint32_t burst{}, repaired{}, remaining{};
         for (std::int32_t tyre = 0; tyre < 6; ++tyre) {
             if (!native_invoker::invoke<bool>(kIsVehicleTyreBurst, vehicle, tyre, false)) continue;
@@ -875,7 +1214,7 @@ bool repair_current_vehicle() {
         }
         gta6master_log::write("Vehicle repair submitted. burst tyres=" + std::to_string(burst) +
             ", repaired=" + std::to_string(repaired) + ", still burst=" + std::to_string(remaining) +
-            ", fuel refill requested=" + (fuel_refilled ? "yes" : "no"));
+            ", tyre repair result checked.");
         return remaining ? Text::VehicleRepairTyresUnconfirmed : Text::VehicleRepairSent;
     });
 }
@@ -901,6 +1240,39 @@ bool acquire_weapon(std::uint32_t weapon, std::uint32_t ammo_quantity) {
             ped, weapon, ammo_quantity, already_owned, GetTickCount64() + 5000};
         g_weapon_acquisition_pending.store(true, std::memory_order_release);
         return Text::WeaponAcquisitionWaiting;
+    });
+}
+
+bool weapon_equip_available() noexcept {
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kIsWeaponValid,
+        kHasPedGotWeapon, kGetCurrentPedWeapon, kSetCurrentPedWeapon});
+}
+
+bool equip_weapon(std::uint32_t weapon) {
+    if (!weapon || !weapon_equip_available() || weapon_acquisition_pending()) return false;
+    return queue_player_action("Equip weapon", Text::ActionQueued, [weapon](native_invoker::Ped ped) {
+        if (g_stopping || !native_invoker::invoke<bool>(kDoesEntityExist, ped))
+            return Text::LocalPlayerNotReady;
+        if (!native_invoker::invoke<bool>(kIsWeaponValid, weapon) || !owns_weapon(ped, weapon))
+            return Text::WeaponNotOwned;
+
+        std::uint32_t previous_weapon{};
+        if (!read_current_weapon(ped, previous_weapon)) return Text::WeaponEquipReadFailed;
+        if (previous_weapon == weapon) return Text::WeaponAlreadyEquipped;
+
+        select_weapon(ped, weapon);
+        std::uint32_t current_weapon{};
+        if (read_current_weapon(ped, current_weapon) && current_weapon == weapon)
+            return Text::WeaponEquipped;
+
+        if (previous_weapon && owns_weapon(ped, previous_weapon)) {
+            select_weapon(ped, previous_weapon);
+            std::uint32_t restored_weapon{};
+            if (!read_current_weapon(ped, restored_weapon) || restored_weapon != previous_weapon)
+                gta6master_log::write("Weapon equip failed and the previous weapon could not be restored.");
+        }
+        gta6master_log::write("Weapon equip was not confirmed by current-weapon readback.");
+        return Text::WeaponEquipUnconfirmed;
     });
 }
 
@@ -1041,6 +1413,34 @@ bool wanted_level_available() noexcept {
         native_invoker::find_handler(kGetPlayerPed) &&
         native_invoker::find_handler(kSetPlayerWantedLevel) &&
         native_invoker::find_handler(kSetMaxWantedLevel);
+}
+
+void refresh_player_wanted_level() {
+    if (!handlers_available({kGetPlayerPed, kGetPlayerWantedLevel})) {
+        update_wanted_level(std::nullopt);
+        return;
+    }
+    if (g_wanted_refresh_pending.exchange(true, std::memory_order_acq_rel)) return;
+    if (!native_invoker::queue([] {
+        const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+        if (!ped.IsValid()) {
+            update_wanted_level(std::nullopt);
+        } else {
+            const auto level = native_invoker::invoke<std::int32_t>(kGetPlayerWantedLevel, ped);
+            update_wanted_level(level >= 0 && level <= 6 ? std::optional<int>(level) : std::nullopt);
+        }
+        g_wanted_refresh_pending.store(false, std::memory_order_release);
+    })) {
+        update_wanted_level(std::nullopt);
+        g_wanted_refresh_pending.store(false, std::memory_order_release);
+    }
+}
+
+std::optional<int> player_wanted_level() {
+    std::lock_guard lock(g_wanted_level_mutex);
+    if (!native_invoker::ready() || GetTickCount64() - g_wanted_level_updated_at > 2000)
+        return std::nullopt;
+    return g_wanted_level;
 }
 
 bool clear_wanted_level() {

@@ -29,25 +29,43 @@ public:
 
     CallContext() noexcept { reset(); }
 
-    void reset() noexcept;
+    void reset() noexcept {
+        arguments_ = argument_slots_;
+        return_value_ = return_slots_;
+        argument_count_ = 0;
+        reserved_ = 0;
+        valid_ = true;
+        std::memset(argument_slots_, 0, sizeof(argument_slots_));
+        std::memset(return_slots_, 0, sizeof(return_slots_));
+    }
 
     template<typename T>
     void push(T value) noexcept {
+        if (!valid_) return;
         using Value = std::decay_t<T>;
         static_assert(sizeof(Value) <= 16);
         constexpr auto slot_count = (sizeof(Value) + sizeof(std::uint64_t) - 1) /
             sizeof(std::uint64_t);
         if constexpr (slot_count > 1) {
-            if (static_cast<std::size_t>(argument_count_) + slot_count > max_argument_slots) return;
+            if (static_cast<std::size_t>(argument_count_) + slot_count > max_argument_slots) {
+                valid_ = false;
+                return;
+            }
             std::memset(&argument_slots_[argument_count_], 0,
                 slot_count * sizeof(std::uint64_t));
             std::memcpy(&argument_slots_[argument_count_], &value, sizeof(value));
             argument_count_ += static_cast<std::int32_t>(slot_count);
         } else if constexpr (std::is_same_v<Value, bool>) {
-            if (static_cast<std::size_t>(argument_count_) + 1 > max_argument_slots) return;
+            if (static_cast<std::size_t>(argument_count_) + 1 > max_argument_slots) {
+                valid_ = false;
+                return;
+            }
             argument_slots_[argument_count_++] = value ? 1 : 0;
         } else {
-            if (static_cast<std::size_t>(argument_count_) + 1 > max_argument_slots) return;
+            if (static_cast<std::size_t>(argument_count_) + 1 > max_argument_slots) {
+                valid_ = false;
+                return;
+            }
             std::uint64_t slot = 0;
             std::memcpy(&slot, &value, sizeof(value));
             argument_slots_[argument_count_++] = slot;
@@ -67,12 +85,14 @@ public:
     [[nodiscard]] std::uint64_t* argument_data() noexcept { return argument_slots_; }
     [[nodiscard]] void* return_data() noexcept { return return_slots_; }
     [[nodiscard]] std::int32_t argument_count() const noexcept { return argument_count_; }
+    [[nodiscard]] bool valid() const noexcept { return valid_; }
 
 private:
     std::uint64_t* arguments_{};
     void* return_value_{};
     std::int32_t argument_count_{};
     std::uint32_t reserved_{};
+    bool valid_{true};
     alignas(16) std::uint64_t argument_slots_[max_argument_slots]{};
     alignas(16) std::uint64_t return_slots_[4]{};
 };
@@ -90,9 +110,14 @@ bool queue(std::function<void()> callback);
 
 template<typename Return, typename... Arguments>
 Return invoke(std::uint64_t hash, Arguments&&... arguments) noexcept {
+    static_assert(!std::is_reference_v<Return>);
     thread_local CallContext context;
     context.reset();
     (context.push(std::forward<Arguments>(arguments)), ...);
+    if (!context.valid()) {
+        if constexpr (!std::is_void_v<Return>) return Return{};
+        else return;
+    }
     auto handler = find_handler(hash);
     if (!handler) {
         if constexpr (!std::is_void_v<Return>) return Return{};

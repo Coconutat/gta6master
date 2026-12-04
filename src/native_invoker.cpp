@@ -8,10 +8,13 @@
 #include <intrin.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <deque>
 #include <mutex>
+#include <shared_mutex>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -25,6 +28,8 @@ namespace {
 constexpr DWORD kGameTimestamp = 0x6AF783D4;
 constexpr DWORD kGameImageSize = 0x0B06D000;
 constexpr std::size_t kMaxImageSearches = 400000;
+constexpr std::size_t kMaxQueuedActions = 256;
+constexpr std::size_t kActionsPerScriptTick = 64;
 
 struct NativeHandlerEntry {
     DWORD thread_id;
@@ -53,9 +58,11 @@ struct RuntimeState {
 
 RuntimeState g_runtime;
 std::unordered_map<std::uint64_t, Handler> g_handlers;
+std::shared_mutex g_handlers_mutex;
 std::mutex g_queue_mutex;
 std::mutex g_execution_mutex;
-std::vector<std::function<void()>> g_queue;
+std::deque<std::function<void()>> g_queue;
+std::array<std::function<void()>, kActionsPerScriptTick> g_drain_batch;
 std::mutex g_status_mutex;
 std::wstring g_status = L"Native runtime is not initialized.";
 std::atomic<bool> g_ready{};
@@ -80,6 +87,11 @@ void set_status(std::wstring status) {
     }
     std::lock_guard lock(g_status_mutex);
     g_status = std::move(status);
+}
+
+void clear_handlers() {
+    std::unique_lock lock(g_handlers_mutex);
+    g_handlers.clear();
 }
 
 bool read_pointer(std::uintptr_t address, void** value) {
@@ -216,8 +228,8 @@ std::size_t resolve_handlers(std::uintptr_t image_base, std::uintptr_t text_star
     const auto* functions =
         reinterpret_cast<const RUNTIME_FUNCTION*>(image_base + exception_table.VirtualAddress);
     const auto count = exception_table.Size / sizeof(RUNTIME_FUNCTION);
-    g_handlers.clear();
-    g_handlers.reserve(6818);
+    std::unordered_map<std::uint64_t, Handler> resolved_handlers;
+    resolved_handlers.reserve(6818);
 
     for (std::size_t i = 0; i < count; ++i) {
         const auto& function = functions[i];
@@ -230,10 +242,15 @@ std::size_t resolve_handlers(std::uintptr_t image_base, std::uintptr_t text_star
         if (extract_stub_hash(reinterpret_cast<const std::uint8_t*>(address), length,
                               reinterpret_cast<const std::uint8_t*>(text_start),
                               reinterpret_cast<const std::uint8_t*>(text_end), hash)) {
-            g_handlers.emplace(hash, reinterpret_cast<Handler>(address));
+            resolved_handlers.emplace(hash, reinterpret_cast<Handler>(address));
         }
     }
-    return g_handlers.size();
+    const auto resolved_count = resolved_handlers.size();
+    {
+        std::unique_lock lock(g_handlers_mutex);
+        g_handlers.swap(resolved_handlers);
+    }
+    return resolved_count;
 }
 
 bool find_runtime_signatures(std::uintptr_t image_base) {
@@ -332,18 +349,21 @@ bool initialize_hook() {
 }
 
 void drain_queue() noexcept {
-    std::vector<std::function<void()>> batch;
+    std::size_t batch_size = 0;
     {
         std::lock_guard lock(g_queue_mutex);
-        if (g_queue.empty()) return;
-        batch.swap(g_queue);
+        while (batch_size < g_drain_batch.size() && !g_queue.empty()) {
+            g_drain_batch[batch_size++] = std::move(g_queue.front());
+            g_queue.pop_front();
+        }
     }
-    for (auto& callback : batch) {
+    for (std::size_t i = 0; i < batch_size; ++i) {
         try {
-            callback();
+            g_drain_batch[i]();
         } catch (...) {
             set_status(L"A queued game action failed.");
         }
+        g_drain_batch[i] = {};
     }
 }
 
@@ -359,14 +379,6 @@ void hooked_update_all(void* thread_collection) {
 }
 
 } // namespace
-
-void CallContext::reset() noexcept {
-    arguments_ = argument_slots_;
-    return_value_ = return_slots_;
-    argument_count_ = 0;
-    reserved_ = 0;
-    std::memset(return_slots_, 0, sizeof(return_slots_));
-}
 
 bool initialize() {
     std::lock_guard lock(g_initialize_mutex);
@@ -388,12 +400,12 @@ bool initialize() {
     gta6master_log::write("Resolved " + std::to_string(handlers) + " Native handlers.");
     if (handlers < 1000) {
         set_status(L"Native handler resolution did not return enough handlers.");
-        g_handlers.clear();
+        clear_handlers();
         return false;
     }
 
     if (!initialize_hook()) {
-        g_handlers.clear();
+        clear_handlers();
         g_handler_count.store(0, std::memory_order_release);
         return false;
     }
@@ -429,6 +441,7 @@ bool shutdown() {
             }
             Sleep(10);
         }
+        for (auto& callback : g_drain_batch) callback = {};
         const auto removed = MH_RemoveHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (removed != MH_OK) {
             set_status(L"The script-update hook could not be removed. The DLL must remain loaded.");
@@ -439,7 +452,7 @@ bool shutdown() {
         gta6master_log::write("Script UpdateAll hook removed.");
     }
     g_runtime = {};
-    g_handlers.clear();
+    clear_handlers();
     g_handler_count.store(0, std::memory_order_release);
     set_status(L"Native runtime stopped.");
     return true;
@@ -467,13 +480,23 @@ std::wstring status() {
 bool queue(std::function<void()> callback) {
     if (!callback || !g_ready.load(std::memory_order_acquire) ||
         !g_hook_active.load(std::memory_order_acquire)) return false;
-    std::lock_guard lock(g_queue_mutex);
-    g_queue.push_back(std::move(callback));
-    gta6master_log::write("Queued an action for the game script thread.");
-    return true;
+    bool full = false;
+    {
+        std::lock_guard lock(g_queue_mutex);
+        // Shutdown can begin between the optimistic checks above and acquiring
+        // the queue lock. Recheck here so an action cannot be appended after
+        // shutdown has already drained the queue.
+        if (!g_ready.load(std::memory_order_acquire) ||
+            !g_hook_active.load(std::memory_order_acquire)) return false;
+        full = g_queue.size() >= kMaxQueuedActions;
+        if (!full) g_queue.push_back(std::move(callback));
+    }
+    if (full) set_status(L"The game action queue is full. Try again in a moment.");
+    return !full;
 }
 
 Handler find_handler(std::uint64_t hash) noexcept {
+    std::shared_lock lock(g_handlers_mutex);
     const auto found = g_handlers.find(hash);
     return found == g_handlers.end() ? nullptr : found->second;
 }

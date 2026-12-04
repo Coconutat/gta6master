@@ -13,6 +13,7 @@
 #include <wrl/client.h>
 #include <algorithm>
 #include <cstdio>
+#include <iterator>
 #include <string>
 #include <vector>
 #include <thread>
@@ -49,6 +50,8 @@ constexpr const char* weapon_categories[][2]{
     {"Sports", "运动装备"}, {"Equipment", "装备"},
 };
 constexpr int weapon_explosive_category = 9;
+constexpr UINT menu_hotkey_options[]{VK_INSERT, VK_F5, VK_HOME, VK_F6, VK_F7, VK_F8, VK_F9, VK_F10, VK_END, VK_DELETE};
+constexpr const char* menu_hotkey_names[]{"Insert", "F5", "Home", "F6", "F7", "F8", "F9", "F10", "End", "Delete"};
 
 std::string utf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -127,7 +130,7 @@ public:
         if (dpi_scale_ <= 0) dpi_scale_ = 1.0f;
         width_ = static_cast<int>(620 * dpi_scale_);
         height_ = static_cast<int>(520 * dpi_scale_);
-        load_vehicle_display_preferences();
+        load_preferences();
         window_ = CreateWindowExW(WS_EX_TOOLWINDOW, gta6master_window_class,
             i18n::wide(language_, Text::AppTitle),
             WS_POPUP, 0, 0, width_, height_, game, nullptr, instance_, nullptr);
@@ -201,10 +204,10 @@ public:
     }
 
     void run(HWND game, HANDLE stop) {
-        bool previous_insert = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-        bool previous_f5 = (GetAsyncKeyState(VK_F5) & 0x8000) != 0;
+        bool previous_menu_primary = (GetAsyncKeyState(menu_hotkey_primary_) & 0x8000) != 0;
+        bool previous_menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
         bool previous_escape = false;
-        bool previous_waypoint_hotkey = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
+        bool previous_waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
         while (true) {
             const bool visible = IsWindowVisible(window_) != FALSE;
             const auto timeout = visible ? 12u : 30u;
@@ -217,15 +220,16 @@ public:
                 DispatchMessageW(&message);
             }
             const auto foreground = GetForegroundWindow();
-            const bool insert = (GetAsyncKeyState(VK_INSERT) & 0x8000) != 0;
-            const bool f5 = (GetAsyncKeyState(VK_F5) & 0x8000) != 0;
+            const bool menu_primary = (GetAsyncKeyState(menu_hotkey_primary_) & 0x8000) != 0;
+            const bool menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;
             const bool escape = (GetAsyncKeyState(VK_ESCAPE) & 0x8000) != 0;
-            const bool waypoint_hotkey = (GetAsyncKeyState(VK_F6) & 0x8000) != 0;
-            const bool menu_pressed = (insert && !previous_insert) || (f5 && !previous_f5);
+            const bool waypoint_hotkey = (GetAsyncKeyState(waypoint_hotkey_) & 0x8000) != 0;
+            const bool menu_pressed = (menu_primary && !previous_menu_primary) ||
+                (menu_secondary && !previous_menu_secondary);
             const bool escape_pressed = escape && !previous_escape;
             const bool waypoint_pressed = waypoint_hotkey && !previous_waypoint_hotkey;
-            previous_insert = insert;
-            previous_f5 = f5;
+            previous_menu_primary = menu_primary;
+            previous_menu_secondary = menu_secondary;
             previous_escape = escape;
             previous_waypoint_hotkey = waypoint_hotkey;
 
@@ -271,7 +275,7 @@ private:
         if (chinese_font_available_) language_ = i18n::resolve(i18n::load_preference());
     }
 
-    void load_vehicle_display_preferences() {
+    void load_preferences() {
         DWORD value{};
         DWORD size = sizeof(value);
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"VehicleSpeedUnit",
@@ -282,12 +286,43 @@ private:
         if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", L"VehicleSpeedometerOverlay",
                 RRF_RT_REG_DWORD, nullptr, &value, &size) == ERROR_SUCCESS)
             overlay_enabled_ = value != 0;
+
+        const auto load_hotkey = [](const wchar_t* name, UINT fallback) {
+            DWORD stored{};
+            DWORD stored_size = sizeof(stored);
+            if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name,
+                    RRF_RT_REG_DWORD, nullptr, &stored, &stored_size) != ERROR_SUCCESS)
+                return fallback;
+            const auto found = std::find(std::begin(menu_hotkey_options), std::end(menu_hotkey_options), stored);
+            return found == std::end(menu_hotkey_options) ? fallback : static_cast<UINT>(stored);
+        };
+        menu_hotkey_primary_ = load_hotkey(L"MenuHotkeyPrimary", VK_INSERT);
+        menu_hotkey_secondary_ = load_hotkey(L"MenuHotkeySecondary", VK_F5);
+        waypoint_hotkey_ = load_hotkey(L"WaypointHotkey", VK_F6);
+        if (menu_hotkey_primary_ == menu_hotkey_secondary_) {
+            const auto replacement = std::find_if(std::begin(menu_hotkey_options), std::end(menu_hotkey_options),
+                [this](UINT key) { return key != menu_hotkey_primary_; });
+            if (replacement != std::end(menu_hotkey_options)) menu_hotkey_secondary_ = *replacement;
+        }
+        if (waypoint_hotkey_ == menu_hotkey_primary_ || waypoint_hotkey_ == menu_hotkey_secondary_) {
+            const auto replacement = std::find_if(std::begin(menu_hotkey_options), std::end(menu_hotkey_options),
+                [this](UINT key) { return key != menu_hotkey_primary_ && key != menu_hotkey_secondary_; });
+            if (replacement != std::end(menu_hotkey_options)) waypoint_hotkey_ = *replacement;
+        }
     }
 
-    void save_vehicle_display_preference(const wchar_t* name, DWORD value) {
-        if (RegSetKeyValueW(HKEY_CURRENT_USER, L"Software\\gta6master", name, REG_DWORD,
-                &value, sizeof(value)) != ERROR_SUCCESS)
-            gta6master_log::write("Could not save vehicle display preference " + utf8(name) + ".");
+    void save_preference(const wchar_t* name, DWORD value) {
+        HKEY key{};
+        if (RegCreateKeyExW(HKEY_CURRENT_USER, L"Software\\gta6master", 0, nullptr, 0,
+                KEY_SET_VALUE, nullptr, &key, nullptr) != ERROR_SUCCESS) {
+            gta6master_log::write("Could not save preference " + utf8(name) + ".");
+            return;
+        }
+        const auto result = RegSetValueExW(key, name, 0, REG_DWORD,
+            reinterpret_cast<const BYTE*>(&value), sizeof(value));
+        RegCloseKey(key);
+        if (result != ERROR_SUCCESS)
+            gta6master_log::write("Could not save preference " + utf8(name) + ".");
     }
 
     HRESULT create_device(D3D_DRIVER_TYPE driver, const DXGI_SWAP_CHAIN_DESC& desc) {
@@ -410,6 +445,11 @@ private:
             game_features::acquire_weapon(selected_weapon_->key,
                 static_cast<std::uint32_t>(weapon_ammo_amount_));
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(!selected_weapon_ || !game_features::weapon_equip_available() ||
+            game_features::weapon_acquisition_pending());
+        if (ImGui::Button(text(Text::EquipWeapon)) && selected_weapon_)
+            game_features::equip_weapon(selected_weapon_->key);
+        ImGui::EndDisabled();
     }
 
     void draw_map() {
@@ -523,6 +563,440 @@ private:
         ImGui::EndDisabled();
     }
 
+    void draw_player_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        ImGui::Spacing();
+        const auto now = GetTickCount64();
+        if (now >= next_health_refresh_) {
+            game_features::refresh_player_health();
+            game_features::refresh_player_wanted_level();
+            next_health_refresh_ = now + 500;
+        }
+        if (const auto health = game_features::player_health()) {
+            ImGui::Text(text(Text::PlayerHealth), health->current, health->maximum);
+            if (health->stamina && health->maximum_stamina) {
+                ImGui::Text(text(Text::PlayerStamina), *health->stamina, *health->maximum_stamina);
+            }
+        }
+        ImGui::BeginDisabled(!game_features::health_available());
+        if (ImGui::Button(text(Text::RestoreHealth))) game_features::restore_health();
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::player_clean_available());
+        if (ImGui::Button(text(Text::CleanPlayer))) game_features::clean_player();
+        ImGui::EndDisabled();
+        ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+        if (ImGui::SliderFloat(text(Text::MoveRate), &move_rate_, 0.2f, 5.0f, "%.1fx"))
+            game_features::set_move_rate_multiplier(move_rate_);
+        bool fast_run = game_features::fast_run_enabled();
+        ImGui::BeginDisabled(!game_features::move_rate_available() || game_features::fast_run_pending());
+        if (ImGui::Checkbox(text(Text::FastRun), &fast_run)) game_features::set_fast_run_enabled(fast_run);
+        ImGui::EndDisabled();
+        bool no_gravity = game_features::no_gravity_enabled();
+        ImGui::BeginDisabled(!game_features::no_gravity_available() || game_features::no_gravity_pending());
+        if (ImGui::Checkbox(text(Text::NoGravity), &no_gravity))
+            game_features::set_no_gravity_enabled(no_gravity);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!trainer_features::armour_available());
+        if (ImGui::Button(text(Text::RefillArmour))) trainer_features::refill_armour();
+        ImGui::EndDisabled();
+        for (const auto feature : {trainer_features::Toggle::NoRagdoll, trainer_features::Toggle::Invisible,
+                trainer_features::Toggle::InfiniteBreath, trainer_features::Toggle::NoGrab,
+                trainer_features::Toggle::Noclip}) {
+            const auto label = feature == trainer_features::Toggle::NoRagdoll ? Text::NoRagdoll :
+                feature == trainer_features::Toggle::Invisible ? Text::Invisible :
+                feature == trainer_features::Toggle::InfiniteBreath ? Text::InfiniteBreath :
+                feature == trainer_features::Toggle::NoGrab ? Text::NoGrab : Text::Noclip;
+            bool enabled = trainer_features::enabled(feature);
+            ImGui::BeginDisabled(!trainer_features::available(feature));
+            if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
+            ImGui::EndDisabled();
+        }
+        for (const auto feature : {trainer_features::Toggle::BulletProof, trainer_features::Toggle::FireProof,
+                trainer_features::Toggle::ExplosionProof, trainer_features::Toggle::MeleeProof}) {
+            const auto label = feature == trainer_features::Toggle::BulletProof ? Text::BulletProof :
+                feature == trainer_features::Toggle::FireProof ? Text::FireProof :
+                feature == trainer_features::Toggle::ExplosionProof ? Text::ExplosionProof : Text::MeleeProof;
+            bool enabled = trainer_features::enabled(feature);
+            ImGui::BeginDisabled(!trainer_features::available(feature));
+            if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
+            ImGui::EndDisabled();
+        }
+        if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
+            if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
+                trainer_features::set_noclip_speed(noclip_speed_);
+            ImGui::TextWrapped("%s", text(Text::NoclipHelp));
+        }
+        const bool invincible = game_features::invincibility_enabled();
+        ImGui::TextUnformatted(text(Text::Invincibility));
+        ImGui::SameLine();
+        ImGui::TextColored(invincible ? ImVec4(0.38f, 0.88f, 0.56f, 1.0f)
+                                      : ImVec4(0.68f, 0.70f, 0.75f, 1.0f),
+            "%s", text(invincible ? Text::On : Text::Off));
+        ImGui::BeginDisabled(!game_features::invincibility_available());
+        if (ImGui::Button(text(invincible ? Text::DisableInvincibility : Text::EnableInvincibility))) {
+            game_features::toggle_invincibility();
+        }
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::InvincibilityHelp));
+        ImGui::SeparatorText(text(Text::PedSpawnSection));
+        ImGui::InputText(text(Text::PedModelName), ped_model_name_, sizeof(ped_model_name_));
+        ImGui::BeginDisabled(!trainer_features::ped_spawn_available() ||
+            trainer_features::ped_spawn_pending() || ped_model_name_[0] == '\0');
+        if (ImGui::Button(text(Text::PedSpawnButton)))
+            trainer_features::spawn_ped(ped_model_name_);
+        ImGui::EndDisabled();
+        ImGui::Text(text(Text::PedSpawnCount),
+            static_cast<unsigned>(trainer_features::spawned_ped_count()));
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!trainer_features::ped_spawn_available() ||
+            (!trainer_features::ped_spawn_pending() && trainer_features::spawned_ped_count() == 0));
+        if (ImGui::Button(text(Text::PedSpawnCleanup)))
+            trainer_features::delete_spawned_peds();
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::PedSpawnHelp));
+        ImGui::Spacing();
+        ImGui::BeginDisabled(!game_features::stamina_available());
+        if (ImGui::Button(text(Text::RestoreStamina))) game_features::restore_stamina();
+        ImGui::SameLine();
+        bool infinite_stamina = game_features::infinite_stamina_enabled();
+        if (ImGui::Checkbox(text(Text::InfiniteStamina), &infinite_stamina))
+            game_features::set_infinite_stamina(infinite_stamina);
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::InfiniteStaminaHelp));
+        ImGui::BeginDisabled(!game_features::get_unstuck_available());
+        if (ImGui::Button(text(Text::GetUnstuck))) game_features::get_unstuck();
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::GetUnstuckHelp));
+        if (ImGui::CollapsingHeader(text(Text::StaminaModifiers))) {
+            ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
+            ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
+            ImGui::BeginDisabled(!game_features::stamina_modifiers_available());
+            if (ImGui::Button(text(Text::ApplyStaminaModifiers))) {
+                game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
+            }
+            ImGui::SameLine();
+            if (ImGui::Button(text(Text::RestoreStaminaModifiers))) game_features::reset_stamina_modifiers();
+            ImGui::EndDisabled();
+        }
+        ImGui::BeginDisabled(!game_features::wanted_level_available());
+        if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
+        ImGui::EndDisabled();
+        if (const auto wanted_level = game_features::player_wanted_level())
+            ImGui::Text(text(Text::CurrentWantedLevel), *wanted_level);
+        ImGui::BeginDisabled(!game_features::never_wanted_available() || game_features::never_wanted_pending());
+        if (ImGui::Button(text(game_features::never_wanted_enabled() ?
+                Text::DisableNeverWanted : Text::EnableNeverWanted)))
+            game_features::toggle_never_wanted();
+        ImGui::EndDisabled();
+        ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 6);
+        ImGui::BeginDisabled(!game_features::wanted_level_available());
+        if (ImGui::Button(text(Text::SetWantedLevel))) {
+            game_features::set_wanted_level(wanted_level_);
+        }
+        ImGui::EndDisabled();
+        ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
+        ImGui::BeginDisabled(!game_features::wanted_level_available());
+        if (ImGui::Button(text(Text::ApplyWantedLevel))) {
+            game_features::set_max_wanted_level(max_wanted_level_);
+        }
+        ImGui::EndDisabled();
+        ImGui::Spacing();
+        ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+        ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
+        ImGui::BeginDisabled(!game_features::cash_available());
+        if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
+            player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
+        if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
+        ImGui::EndDisabled();
+        const auto runtime_status = utf8(native_invoker::status());
+        ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
+    }
+
+    void draw_attributes_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        ImGui::TextWrapped("%s", text(Text::ProgressHelp));
+        ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
+        ImGui::SameLine();
+        ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
+        const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
+        for (int i = 0; i < 4; ++i)
+            ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
+        ImGui::BeginDisabled(!player_progress::attributes_available());
+        if (ImGui::Button(text(Text::ApplyAttributes)))
+            player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
+        ImGui::EndDisabled();
+        ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
+        ImGui::BeginDisabled(!player_progress::criminal_record_available());
+        if (ImGui::Button(text(Text::ApplyCriminalRecord)))
+            player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
+        ImGui::BeginDisabled(!player_progress::relationship_available());
+        if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
+        ImGui::EndDisabled();
+    }
+
+    void draw_vehicle_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        ImGui::Spacing();
+        if (ImGui::Checkbox(text(Text::VehicleSpeedometerOverlay), &overlay_enabled_))
+            save_preference(L"VehicleSpeedometerOverlay", overlay_enabled_ ? 1u : 0u);
+        if (ImGui::BeginCombo(text(Text::VehicleSpeedUnit),
+                text(speed_unit_ == 0 ? Text::Mph : Text::Kmh))) {
+            if (ImGui::Selectable(text(Text::Mph), speed_unit_ == 0)) {
+                speed_unit_ = 0;
+                save_preference(L"VehicleSpeedUnit", 0);
+            }
+            if (ImGui::Selectable(text(Text::Kmh), speed_unit_ == 1)) {
+                speed_unit_ = 1;
+                save_preference(L"VehicleSpeedUnit", 1);
+            }
+            ImGui::EndCombo();
+        }
+        if (const auto speed_kmh = trainer_features::current_vehicle_speed_kmh()) {
+            const auto speed = speed_unit_ == 0 ? *speed_kmh * (1.0f / 1.609344f) : *speed_kmh;
+            ImGui::Text(text(speed_unit_ == 0 ? Text::VehicleSpeedMph : Text::VehicleSpeedKmh), speed);
+        }
+        if (const auto condition = trainer_features::current_vehicle_engine_condition())
+            ImGui::Text(text(Text::VehicleEngineCondition), condition->current, condition->maximum,
+                100.0f * condition->current / condition->maximum);
+        ImGui::SeparatorText(text(Text::SpawnVehicleSection));
+        if (ImGui::BeginCombo(text(Text::SpawnCategory), spawn_category_ < 0 ? text(Text::SpawnAllCategories) :
+                text(vehicle_spawn::category_name(static_cast<std::size_t>(spawn_category_))))) {
+            if (ImGui::Selectable(text(Text::SpawnAllCategories), spawn_category_ < 0)) spawn_category_ = -1;
+            for (std::size_t i = 0; i < vehicle_spawn::category_count(); ++i)
+                if (ImGui::Selectable(text(vehicle_spawn::category_name(i)), spawn_category_ == static_cast<int>(i)))
+                    spawn_category_ = static_cast<int>(i);
+            ImGui::EndCombo();
+        }
+        ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
+        const auto matches = [this](std::size_t index) {
+            return (spawn_category_ < 0 || vehicle_spawn::preset_category(index) == static_cast<std::size_t>(spawn_category_)) &&
+                vehicle_spawn::preset_matches(index, spawn_search_);
+        };
+        const auto model_count = vehicle_spawn::preset_count();
+        unsigned matching_models{};
+        for (std::size_t i = 1; i < model_count; ++i)
+            if (matches(i)) ++matching_models;
+        ImGui::TextDisabled(text(Text::SpawnModelCount), matching_models,
+            static_cast<unsigned>(model_count - 1));
+        ImGui::BeginDisabled(!vehicle_spawn::runtime_catalog_available() ||
+            vehicle_spawn::runtime_catalog_refresh_pending() || vehicle_spawn::busy());
+        if (ImGui::Button(text(Text::RefreshRuntimeVehicleCatalog))) vehicle_spawn::refresh_runtime_catalog();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (vehicle_spawn::runtime_catalog_refresh_pending()) {
+            ImGui::TextDisabled("%s", text(Text::RuntimeVehicleCatalogPending));
+        } else {
+            ImGui::TextDisabled(text(Text::RuntimeVehicleCatalogCount),
+                static_cast<unsigned>(vehicle_spawn::runtime_catalog_count()));
+        }
+        if (ImGui::BeginCombo(text(Text::SpawnModel), vehicle_spawn::preset_name(spawn_preset_, language_),
+                ImGuiComboFlags_HeightLarge)) {
+            if (ImGui::Selectable(text(Text::SpawnCurrentModel), spawn_preset_ == 0)) spawn_preset_ = 0;
+            ImGui::Separator();
+            for (std::size_t i = 1; i < model_count; ++i) {
+                if (!matches(i)) continue;
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i)) spawn_preset_ = i;
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
+                if (spawn_preset_ == i) ImGui::SetItemDefaultFocus();
+                ImGui::PopID();
+            }
+            if (!matching_models) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
+            ImGui::EndCombo();
+        }
+        ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
+        ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy() || vehicle_spawn::unlock_pending());
+        ImGui::BeginDisabled(!vehicle_spawn::seat_available());
+        ImGui::Checkbox(text(Text::EnterSpawnedVehicle), &spawn_enter_vehicle_);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!vehicle_spawn::unlocked_spawn_available());
+        ImGui::Checkbox(text(Text::SpawnUnlocked), &spawn_unlocked_);
+        ImGui::EndDisabled();
+        ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
+        if (ImGui::Button(text(Text::SpawnVehicle)))
+            vehicle_spawn::spawn(spawn_preset_, spawn_distance_, spawn_enter_vehicle_, spawn_unlocked_);
+        ImGui::EndDisabled();
+        if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
+        ImGui::TextWrapped("%s", text(Text::SpawnHelp));
+        ImGui::TextWrapped("%s", text(Text::SpawnSpecialHelp));
+        ImGui::Separator();
+        ImGui::BeginDisabled(!game_features::vehicle_repair_available());
+        if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
+        ImGui::EndDisabled();
+        bool auto_repair = trainer_features::enabled(trainer_features::Toggle::AutoRepair);
+        ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::AutoRepair));
+        if (ImGui::Checkbox(text(Text::AutoRepair), &auto_repair))
+            trainer_features::set_enabled(trainer_features::Toggle::AutoRepair, auto_repair);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!trainer_features::tracker_available() || trainer_features::tracker_pending());
+        if (ImGui::Button(text(Text::RemoveTracker))) trainer_features::remove_vehicle_tracker();
+        ImGui::EndDisabled();
+        if (trainer_features::tracker_pending()) ImGui::TextDisabled("%s", text(Text::TrackerPending));
+        ImGui::BeginDisabled(!vehicle_spawn::unlocked_spawn_available() || vehicle_spawn::unlock_pending() ||
+            vehicle_spawn::busy());
+        if (ImGui::Button(text(Text::UnlockCurrentVehicle))) vehicle_spawn::unlock_current_vehicle();
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!vehicle_spawn::warp_nearest_available() ||
+            vehicle_spawn::warp_nearest_pending() || vehicle_spawn::busy());
+        if (ImGui::Button(text(Text::WarpNearestVehicle))) vehicle_spawn::warp_into_nearest_vehicle();
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::WarpNearestVehicleHelp));
+        ImGui::BeginDisabled(!game_features::vehicle_boost_available());
+        if (ImGui::Button(text(Text::VehicleBoost))) game_features::boost_current_vehicle();
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_controls_available());
+        if (ImGui::Button(text(Text::EngineOn))) game_features::set_vehicle_engine(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::EngineOff))) game_features::set_vehicle_engine(false);
+        if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
+        if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
+        ImGui::EndDisabled();
+        ImGui::SeparatorText(text(Text::VehicleLightingDoorsSection));
+        if (ImGui::BeginCombo(text(Text::VehicleLights), text(vehicle_light_mode_keys_[vehicle_light_mode_]))) {
+            for (int mode = 0; mode < static_cast<int>(std::size(vehicle_light_mode_keys_)); ++mode) {
+                if (ImGui::Selectable(text(vehicle_light_mode_keys_[mode]), vehicle_light_mode_ == mode))
+                    vehicle_light_mode_ = mode;
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::BeginDisabled(!game_features::vehicle_lights_available());
+        if (ImGui::Button(text(Text::ApplyVehicleLights)))
+            game_features::set_vehicle_lights(vehicle_light_mode_);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_doors_available());
+        if (ImGui::Button(text(Text::OpenVehicleDoors))) game_features::open_vehicle_doors();
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::CloseVehicleDoors))) game_features::close_vehicle_doors();
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_lighting_controls_available());
+        if (ImGui::Button(text(Text::HazardsOn))) game_features::set_vehicle_hazards(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::HazardsOff))) game_features::set_vehicle_hazards(false);
+        if (ImGui::Button(text(Text::InteriorLightOn))) game_features::set_vehicle_interior_light(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::InteriorLightOff))) game_features::set_vehicle_interior_light(false);
+        ImGui::EndDisabled();
+        bool vehicle_no_gravity = game_features::vehicle_no_gravity_enabled();
+        ImGui::BeginDisabled(!game_features::vehicle_no_gravity_available() ||
+            game_features::vehicle_no_gravity_pending());
+        if (ImGui::Checkbox(text(Text::VehicleNoGravity), &vehicle_no_gravity))
+            game_features::set_vehicle_no_gravity_enabled(vehicle_no_gravity);
+        ImGui::EndDisabled();
+        ImGui::SeparatorText(text(Text::VehicleExtrasSection));
+        ImGui::SliderInt(text(Text::VehicleExtraId), &vehicle_extra_id_, 0, 14);
+        ImGui::BeginDisabled(!game_features::vehicle_extra_available());
+        if (ImGui::Button(text(Text::ToggleVehicleExtra)))
+            game_features::toggle_vehicle_extra(vehicle_extra_id_);
+        ImGui::EndDisabled();
+        bool protected_tyres = trainer_features::enabled(trainer_features::Toggle::BulletproofTyres);
+        ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::BulletproofTyres));
+        if (ImGui::Checkbox(text(Text::BulletproofTyres), &protected_tyres))
+            trainer_features::set_enabled(trainer_features::Toggle::BulletproofTyres, protected_tyres);
+        ImGui::EndDisabled();
+        bool invincible_vehicle = trainer_features::enabled(trainer_features::Toggle::VehicleInvincible);
+        ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::VehicleInvincible));
+        if (ImGui::Checkbox(text(Text::VehicleInvincibility), &invincible_vehicle))
+            trainer_features::set_enabled(trainer_features::Toggle::VehicleInvincible, invincible_vehicle);
+        ImGui::EndDisabled();
+        bool nitro = trainer_features::enabled(trainer_features::Toggle::Nitro);
+        ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::Nitro));
+        if (ImGui::Checkbox(text(Text::Nitro), &nitro))
+            trainer_features::set_enabled(trainer_features::Toggle::Nitro, nitro);
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(Text::NitroHelp));
+    }
+
+    void draw_weapons_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        ImGui::Spacing();
+        draw_weapon_acquisition();
+        ImGui::Separator();
+        ImGui::BeginDisabled(!game_features::ammo_refill_available());
+        if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
+        ImGui::EndDisabled();
+        bool infinite_ammo = game_features::infinite_ammo_enabled();
+        ImGui::BeginDisabled(!game_features::infinite_ammo_available());
+        if (ImGui::Checkbox(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
+        ImGui::EndDisabled();
+    }
+
+    void draw_session_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        ImGui::Spacing();
+        ImGui::TextUnformatted(text(Text::QqGroup));
+        ImGui::Text("VIctory PID  %lu", GetCurrentProcessId());
+        const auto path = gta6master_log::file_path();
+        if (!path.empty()) {
+            ImGui::Spacing();
+            ImGui::TextUnformatted(text(Text::LogFile));
+            const auto log_path = utf8(path);
+            ImGui::TextWrapped("%s", log_path.c_str());
+        }
+    }
+
+    void draw_logs_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto lines = gta6master_log::recent();
+        ImGui::BeginChild("Log output", ImVec2(0, 0), ImGuiChildFlags_Borders);
+        for (const auto& line : lines) {
+            ImGui::TextWrapped("%s", line.c_str());
+        }
+        if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) {
+            ImGui::SetScrollHereY(1.0f);
+        }
+        ImGui::EndChild();
+    }
+
+    void draw_scripts_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        lua_scripts::draw_manager_tab(language_);
+    }
+
+    void draw_settings_tab() {
+        const auto text = [this](Text key) { return i18n::utf8(language_, key); };
+        const auto option_index = [](UINT key) {
+            const auto found = std::find(std::begin(menu_hotkey_options), std::end(menu_hotkey_options), key);
+            return found == std::end(menu_hotkey_options) ? 0 :
+                static_cast<int>(found - std::begin(menu_hotkey_options));
+        };
+        int primary_index = option_index(menu_hotkey_primary_);
+        int secondary_index = option_index(menu_hotkey_secondary_);
+        int waypoint_index = option_index(waypoint_hotkey_);
+        bool hotkey_conflict = false;
+        if (ImGui::Combo(text(Text::MenuHotkeyPrimary), &primary_index,
+                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
+            const auto selected = menu_hotkey_options[primary_index];
+            if (selected != menu_hotkey_secondary_ && selected != waypoint_hotkey_) {
+                menu_hotkey_primary_ = selected;
+                save_preference(L"MenuHotkeyPrimary", selected);
+            } else hotkey_conflict = true;
+        }
+        if (ImGui::Combo(text(Text::MenuHotkeySecondary), &secondary_index,
+                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
+            const auto selected = menu_hotkey_options[secondary_index];
+            if (selected != menu_hotkey_primary_ && selected != waypoint_hotkey_) {
+                menu_hotkey_secondary_ = selected;
+                save_preference(L"MenuHotkeySecondary", selected);
+            } else hotkey_conflict = true;
+        }
+        if (ImGui::Combo(text(Text::WaypointHotkey), &waypoint_index,
+                menu_hotkey_names, static_cast<int>(std::size(menu_hotkey_names)))) {
+            const auto selected = menu_hotkey_options[waypoint_index];
+            if (selected != menu_hotkey_primary_ && selected != menu_hotkey_secondary_) {
+                waypoint_hotkey_ = selected;
+                save_preference(L"WaypointHotkey", selected);
+            } else hotkey_conflict = true;
+        }
+        if (hotkey_conflict) ImGui::TextColored(ImVec4(0.95f, 0.55f, 0.30f, 1.0f),
+            "%s", text(Text::HotkeyConflict));
+        ImGui::TextWrapped("%s", text(Text::HotkeyHelp));
+    }
+
     HRESULT draw() {
         const auto text = [this](Text key) { return i18n::utf8(language_, key); };
         ImGui_ImplDX11_NewFrame();
@@ -567,311 +1041,19 @@ private:
         ImGui::Separator();
         if (ImGui::BeginTabBar("Sections")) {
             if (ImGui::BeginTabItem(text(Text::PlayerTab))) {
-                ImGui::Spacing();
-                const auto now = GetTickCount64();
-                if (now >= next_health_refresh_) {
-                    game_features::refresh_player_health();
-                    next_health_refresh_ = now + 500;
-                }
-                if (const auto health = game_features::player_health()) {
-                    ImGui::Text(text(Text::PlayerHealth), health->current, health->maximum);
-                    if (health->stamina && health->maximum_stamina) {
-                        ImGui::Text(text(Text::PlayerStamina), *health->stamina, *health->maximum_stamina);
-                    }
-                }
-                ImGui::BeginDisabled(!game_features::health_available());
-                if (ImGui::Button(text(Text::RestoreHealth))) game_features::restore_health();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!trainer_features::armour_available());
-                if (ImGui::Button(text(Text::RefillArmour))) trainer_features::refill_armour();
-                ImGui::EndDisabled();
-                for (const auto feature : {trainer_features::Toggle::NoRagdoll, trainer_features::Toggle::Invisible,
-                        trainer_features::Toggle::LongBreath, trainer_features::Toggle::InfiniteBreath,
-                        trainer_features::Toggle::NoGrab,
-                        trainer_features::Toggle::Noclip}) {
-                    const auto label = feature == trainer_features::Toggle::NoRagdoll ? Text::NoRagdoll :
-                        feature == trainer_features::Toggle::Invisible ? Text::Invisible :
-                        feature == trainer_features::Toggle::LongBreath ? Text::LongBreath :
-                        feature == trainer_features::Toggle::InfiniteBreath ? Text::InfiniteBreath :
-                        feature == trainer_features::Toggle::NoGrab ? Text::NoGrab : Text::Noclip;
-                    bool enabled = trainer_features::enabled(feature);
-                    ImGui::BeginDisabled(!trainer_features::available(feature));
-                    if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
-                    ImGui::EndDisabled();
-                }
-                for (const auto feature : {trainer_features::Toggle::BulletProof, trainer_features::Toggle::FireProof,
-                        trainer_features::Toggle::ExplosionProof, trainer_features::Toggle::MeleeProof}) {
-                    const auto label = feature == trainer_features::Toggle::BulletProof ? Text::BulletProof :
-                        feature == trainer_features::Toggle::FireProof ? Text::FireProof :
-                        feature == trainer_features::Toggle::ExplosionProof ? Text::ExplosionProof : Text::MeleeProof;
-                    bool enabled = trainer_features::enabled(feature);
-                    ImGui::BeginDisabled(!trainer_features::available(feature));
-                    if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
-                    ImGui::EndDisabled();
-                }
-                if (trainer_features::enabled(trainer_features::Toggle::Noclip)) {
-                    if (ImGui::SliderFloat(text(Text::NoclipSpeed), &noclip_speed_, 1.0f, 100.0f, "%.1f"))
-                        trainer_features::set_noclip_speed(noclip_speed_);
-                    ImGui::TextWrapped("%s", text(Text::NoclipHelp));
-                }
-                const bool invincible = game_features::invincibility_enabled();
-                ImGui::TextUnformatted(text(Text::Invincibility));
-                ImGui::SameLine();
-                ImGui::TextColored(invincible ? ImVec4(0.38f, 0.88f, 0.56f, 1.0f)
-                                              : ImVec4(0.68f, 0.70f, 0.75f, 1.0f),
-                    "%s", text(invincible ? Text::On : Text::Off));
-                ImGui::BeginDisabled(!game_features::invincibility_available());
-                if (ImGui::Button(text(invincible ? Text::DisableInvincibility : Text::EnableInvincibility))) {
-                    game_features::toggle_invincibility();
-                }
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::InvincibilityHelp));
-                ImGui::SeparatorText(text(Text::PedSpawnSection));
-                ImGui::InputText(text(Text::PedModelName), ped_model_name_, sizeof(ped_model_name_));
-                ImGui::BeginDisabled(!trainer_features::ped_spawn_available() ||
-                    trainer_features::ped_spawn_pending() || ped_model_name_[0] == '\0');
-                if (ImGui::Button(text(Text::PedSpawnButton)))
-                    trainer_features::spawn_ped(ped_model_name_);
-                ImGui::EndDisabled();
-                ImGui::Text(text(Text::PedSpawnCount),
-                    static_cast<unsigned>(trainer_features::spawned_ped_count()));
-                ImGui::SameLine();
-                ImGui::BeginDisabled(!trainer_features::ped_spawn_available() ||
-                    (!trainer_features::ped_spawn_pending() && trainer_features::spawned_ped_count() == 0));
-                if (ImGui::Button(text(Text::PedSpawnCleanup)))
-                    trainer_features::delete_spawned_peds();
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::PedSpawnHelp));
-                ImGui::Spacing();
-                ImGui::BeginDisabled(!game_features::stamina_available());
-                if (ImGui::Button(text(Text::RestoreStamina))) game_features::restore_stamina();
-                ImGui::SameLine();
-                bool infinite_stamina = game_features::infinite_stamina_enabled();
-                if (ImGui::Checkbox(text(Text::InfiniteStamina), &infinite_stamina))
-                    game_features::set_infinite_stamina(infinite_stamina);
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::InfiniteStaminaHelp));
-                ImGui::BeginDisabled(!game_features::get_unstuck_available());
-                if (ImGui::Button(text(Text::GetUnstuck))) game_features::get_unstuck();
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::GetUnstuckHelp));
-                if (ImGui::CollapsingHeader(text(Text::StaminaModifiers))) {
-                    ImGui::SliderFloat(text(Text::StaminaDepletion), &stamina_depletion_, 0.0f, 5.0f, "%.2fx");
-                    ImGui::SliderFloat(text(Text::StaminaRecharge), &stamina_recharge_, 0.0f, 5.0f, "%.2fx");
-                    ImGui::BeginDisabled(!game_features::stamina_modifiers_available());
-                    if (ImGui::Button(text(Text::ApplyStaminaModifiers))) {
-                        game_features::set_stamina_modifiers(stamina_depletion_, stamina_recharge_);
-                    }
-                    ImGui::SameLine();
-                    if (ImGui::Button(text(Text::RestoreStaminaModifiers))) game_features::reset_stamina_modifiers();
-                    ImGui::EndDisabled();
-                }
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::ClearWantedLevel))) game_features::clear_wanted_level();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!game_features::never_wanted_available() || game_features::never_wanted_pending());
-                if (ImGui::Button(text(game_features::never_wanted_enabled() ?
-                        Text::DisableNeverWanted : Text::EnableNeverWanted)))
-                    game_features::toggle_never_wanted();
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::WantedLevel), &wanted_level_, 0, 6);
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::SetWantedLevel))) {
-                    game_features::set_wanted_level(wanted_level_);
-                }
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::MaxWantedLevel), &max_wanted_level_, 0, 6);
-                ImGui::BeginDisabled(!game_features::wanted_level_available());
-                if (ImGui::Button(text(Text::ApplyWantedLevel))) {
-                    game_features::set_max_wanted_level(max_wanted_level_);
-                }
-                ImGui::EndDisabled();
-                ImGui::Spacing();
-                ImGui::SetNextItemWidth(220.0f * dpi_scale_);
-                ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
-                ImGui::BeginDisabled(!game_features::cash_available());
-                if (ImGui::Button(text(Text::SetCash))) game_features::set_cash(cash_amount_);
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
-                    player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
-                if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
-                ImGui::EndDisabled();
-                const auto runtime_status = utf8(native_invoker::status());
-                ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
+                draw_player_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::AttributesTab))) {
-                ImGui::TextWrapped("%s", text(Text::ProgressHelp));
-                ImGui::RadioButton(text(Text::CharacterLucia), &progress_character_, 0);
-                ImGui::SameLine();
-                ImGui::RadioButton(text(Text::CharacterJason), &progress_character_, 1);
-                const Text labels[]{Text::AttributeHealth, Text::AttributeStamina, Text::AttributeMelee, Text::AttributeFocus};
-                for (int i = 0; i < 4; ++i)
-                    ImGui::SliderInt(text(labels[i]), &attribute_ranks_[progress_character_][i], 0, 100);
-                ImGui::BeginDisabled(!player_progress::attributes_available());
-                if (ImGui::Button(text(Text::ApplyAttributes)))
-                    player_progress::set_attributes(progress_character_, attribute_ranks_[progress_character_]);
-                ImGui::EndDisabled();
-                ImGui::SliderInt(text(Text::CriminalRecord), &criminal_record_[progress_character_], 0, 3);
-                ImGui::BeginDisabled(!player_progress::criminal_record_available());
-                if (ImGui::Button(text(Text::ApplyCriminalRecord)))
-                    player_progress::set_criminal_record(progress_character_, criminal_record_[progress_character_]);
-                ImGui::EndDisabled();
-                ImGui::Separator();
-                ImGui::SliderInt(text(Text::RelationshipPoints), &relationship_points_, 0, 100);
-                ImGui::BeginDisabled(!player_progress::relationship_available());
-                if (ImGui::Button(text(Text::ApplyRelationship))) player_progress::set_relationship(relationship_points_);
-                ImGui::EndDisabled();
+                draw_attributes_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::VehicleTab))) {
-                ImGui::Spacing();
-                if (ImGui::Checkbox(text(Text::VehicleSpeedometerOverlay), &overlay_enabled_))
-                    save_vehicle_display_preference(L"VehicleSpeedometerOverlay", overlay_enabled_ ? 1u : 0u);
-                if (ImGui::BeginCombo(text(Text::VehicleSpeedUnit),
-                        text(speed_unit_ == 0 ? Text::Mph : Text::Kmh))) {
-                    if (ImGui::Selectable(text(Text::Mph), speed_unit_ == 0)) {
-                        speed_unit_ = 0;
-                        save_vehicle_display_preference(L"VehicleSpeedUnit", 0);
-                    }
-                    if (ImGui::Selectable(text(Text::Kmh), speed_unit_ == 1)) {
-                        speed_unit_ = 1;
-                        save_vehicle_display_preference(L"VehicleSpeedUnit", 1);
-                    }
-                    ImGui::EndCombo();
-                }
-                if (const auto speed_kmh = trainer_features::current_vehicle_speed_kmh()) {
-                    const auto speed = speed_unit_ == 0 ? *speed_kmh * (1.0f / 1.609344f) : *speed_kmh;
-                    ImGui::Text(text(speed_unit_ == 0 ? Text::VehicleSpeedMph : Text::VehicleSpeedKmh), speed);
-                }
-                if (const auto condition = trainer_features::current_vehicle_engine_condition())
-                    ImGui::Text(text(Text::VehicleEngineCondition), condition->current, condition->maximum,
-                        100.0f * condition->current / condition->maximum);
-                ImGui::SeparatorText(text(Text::SpawnVehicleSection));
-                if (ImGui::BeginCombo(text(Text::SpawnCategory), spawn_category_ < 0 ? text(Text::SpawnAllCategories) :
-                        text(vehicle_spawn::category_name(static_cast<std::size_t>(spawn_category_))))) {
-                    if (ImGui::Selectable(text(Text::SpawnAllCategories), spawn_category_ < 0)) spawn_category_ = -1;
-                    for (std::size_t i = 0; i < vehicle_spawn::category_count(); ++i)
-                        if (ImGui::Selectable(text(vehicle_spawn::category_name(i)), spawn_category_ == static_cast<int>(i)))
-                            spawn_category_ = static_cast<int>(i);
-                    ImGui::EndCombo();
-                }
-                ImGui::InputText(text(Text::SpawnSearch), spawn_search_, sizeof(spawn_search_));
-                const auto matches = [this](std::size_t index) {
-                    return (spawn_category_ < 0 || vehicle_spawn::preset_category(index) == static_cast<std::size_t>(spawn_category_)) &&
-                        vehicle_spawn::preset_matches(index, spawn_search_);
-                };
-                const auto model_count = vehicle_spawn::preset_count();
-                unsigned matching_models{};
-                for (std::size_t i = 1; i < model_count; ++i)
-                    if (matches(i)) ++matching_models;
-                ImGui::TextDisabled(text(Text::SpawnModelCount), matching_models,
-                    static_cast<unsigned>(model_count - 1));
-                ImGui::BeginDisabled(!vehicle_spawn::runtime_catalog_available() ||
-                    vehicle_spawn::runtime_catalog_refresh_pending() || vehicle_spawn::busy());
-                if (ImGui::Button(text(Text::RefreshRuntimeVehicleCatalog))) vehicle_spawn::refresh_runtime_catalog();
-                ImGui::EndDisabled();
-                ImGui::SameLine();
-                if (vehicle_spawn::runtime_catalog_refresh_pending()) {
-                    ImGui::TextDisabled("%s", text(Text::RuntimeVehicleCatalogPending));
-                } else {
-                    ImGui::TextDisabled(text(Text::RuntimeVehicleCatalogCount),
-                        static_cast<unsigned>(vehicle_spawn::runtime_catalog_count()));
-                }
-                if (ImGui::BeginCombo(text(Text::SpawnModel), vehicle_spawn::preset_name(spawn_preset_, language_),
-                        ImGuiComboFlags_HeightLarge)) {
-                    if (ImGui::Selectable(text(Text::SpawnCurrentModel), spawn_preset_ == 0)) spawn_preset_ = 0;
-                    ImGui::Separator();
-                    for (std::size_t i = 1; i < model_count; ++i) {
-                        if (!matches(i)) continue;
-                        ImGui::PushID(static_cast<int>(i));
-                        if (ImGui::Selectable(vehicle_spawn::preset_name(i, language_), spawn_preset_ == i)) spawn_preset_ = i;
-                        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", vehicle_spawn::preset_internal_name(i));
-                        if (spawn_preset_ == i) ImGui::SetItemDefaultFocus();
-                        ImGui::PopID();
-                    }
-                    if (!matching_models) ImGui::TextDisabled("%s", text(Text::SpawnNoMatches));
-                    ImGui::EndCombo();
-                }
-                ImGui::TextWrapped(text(Text::SpawnSelected), vehicle_spawn::preset_name(spawn_preset_, language_));
-                ImGui::BeginDisabled(!vehicle_spawn::available() || vehicle_spawn::busy() || vehicle_spawn::unlock_pending());
-                ImGui::BeginDisabled(!vehicle_spawn::seat_available());
-                ImGui::Checkbox(text(Text::EnterSpawnedVehicle), &spawn_enter_vehicle_);
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!vehicle_spawn::unlocked_spawn_available());
-                ImGui::Checkbox(text(Text::SpawnUnlocked), &spawn_unlocked_);
-                ImGui::EndDisabled();
-                ImGui::SliderFloat(text(Text::SpawnDistance), &spawn_distance_, 5.0f, 30.0f, "%.0f");
-                if (ImGui::Button(text(Text::SpawnVehicle)))
-                    vehicle_spawn::spawn(spawn_preset_, spawn_distance_, spawn_enter_vehicle_, spawn_unlocked_);
-                ImGui::EndDisabled();
-                if (vehicle_spawn::busy() && ImGui::Button(text(Text::StopVehicleSpawn))) vehicle_spawn::cancel();
-                ImGui::TextWrapped("%s", text(Text::SpawnHelp));
-                ImGui::TextWrapped("%s", text(Text::SpawnSpecialHelp));
-                ImGui::Separator();
-                ImGui::BeginDisabled(!game_features::vehicle_repair_available());
-                if (ImGui::Button(text(Text::RepairVehicle))) game_features::repair_current_vehicle();
-                ImGui::EndDisabled();
-                bool auto_repair = trainer_features::enabled(trainer_features::Toggle::AutoRepair);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::AutoRepair));
-                if (ImGui::Checkbox(text(Text::AutoRepair), &auto_repair))
-                    trainer_features::set_enabled(trainer_features::Toggle::AutoRepair, auto_repair);
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!trainer_features::tracker_available() || trainer_features::tracker_pending());
-                if (ImGui::Button(text(Text::RemoveTracker))) trainer_features::remove_vehicle_tracker();
-                ImGui::EndDisabled();
-                if (trainer_features::tracker_pending()) ImGui::TextDisabled("%s", text(Text::TrackerPending));
-                ImGui::BeginDisabled(!vehicle_spawn::unlocked_spawn_available() || vehicle_spawn::unlock_pending() ||
-                    vehicle_spawn::busy());
-                if (ImGui::Button(text(Text::UnlockCurrentVehicle))) vehicle_spawn::unlock_current_vehicle();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!vehicle_spawn::warp_nearest_available() ||
-                    vehicle_spawn::warp_nearest_pending() || vehicle_spawn::busy());
-                if (ImGui::Button(text(Text::WarpNearestVehicle))) vehicle_spawn::warp_into_nearest_vehicle();
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::WarpNearestVehicleHelp));
-                ImGui::BeginDisabled(!game_features::vehicle_boost_available());
-                if (ImGui::Button(text(Text::VehicleBoost))) game_features::boost_current_vehicle();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!game_features::vehicle_controls_available());
-                if (ImGui::Button(text(Text::EngineOn))) game_features::set_vehicle_engine(true);
-                ImGui::SameLine();
-                if (ImGui::Button(text(Text::EngineOff))) game_features::set_vehicle_engine(false);
-                if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
-                if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
-                ImGui::EndDisabled();
-                ImGui::BeginDisabled(!trainer_features::fuel_available());
-                if (ImGui::Button(text(Text::RefillFuel))) trainer_features::refill_fuel();
-                ImGui::EndDisabled();
-                bool protected_tyres = trainer_features::enabled(trainer_features::Toggle::BulletproofTyres);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::BulletproofTyres));
-                if (ImGui::Checkbox(text(Text::BulletproofTyres), &protected_tyres))
-                    trainer_features::set_enabled(trainer_features::Toggle::BulletproofTyres, protected_tyres);
-                ImGui::EndDisabled();
-                bool invincible_vehicle = trainer_features::enabled(trainer_features::Toggle::VehicleInvincible);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::VehicleInvincible));
-                if (ImGui::Checkbox(text(Text::VehicleInvincibility), &invincible_vehicle))
-                    trainer_features::set_enabled(trainer_features::Toggle::VehicleInvincible, invincible_vehicle);
-                ImGui::EndDisabled();
-                bool nitro = trainer_features::enabled(trainer_features::Toggle::Nitro);
-                ImGui::BeginDisabled(!trainer_features::available(trainer_features::Toggle::Nitro));
-                if (ImGui::Checkbox(text(Text::Nitro), &nitro))
-                    trainer_features::set_enabled(trainer_features::Toggle::Nitro, nitro);
-                ImGui::EndDisabled();
-                ImGui::TextWrapped("%s", text(Text::NitroHelp));
+                draw_vehicle_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::WeaponsTab))) {
-                ImGui::Spacing();
-                draw_weapon_acquisition();
-                ImGui::Separator();
-                ImGui::BeginDisabled(!game_features::ammo_refill_available());
-                if (ImGui::Button(text(Text::RefillCurrentWeapon))) game_features::refill_current_weapon();
-                ImGui::EndDisabled();
-                bool infinite_ammo = game_features::infinite_ammo_enabled();
-                ImGui::BeginDisabled(!game_features::infinite_ammo_available());
-                if (ImGui::Checkbox(text(Text::InfiniteAmmoClip), &infinite_ammo)) game_features::set_infinite_ammo(infinite_ammo);
-                ImGui::EndDisabled();
+                draw_weapons_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::MapTab))) {
@@ -883,32 +1065,19 @@ private:
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::SessionTab))) {
-                ImGui::Spacing();
-                ImGui::TextUnformatted(text(Text::QqGroup));
-                ImGui::Text("VIctory PID  %lu", GetCurrentProcessId());
-                const auto path = gta6master_log::file_path();
-                if (!path.empty()) {
-                    ImGui::Spacing();
-                    ImGui::TextUnformatted(text(Text::LogFile));
-                    const auto log_path = utf8(path);
-                    ImGui::TextWrapped("%s", log_path.c_str());
-                }
+                draw_session_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::LogsTab))) {
-                const auto lines = gta6master_log::recent();
-                ImGui::BeginChild("Log output", ImVec2(0, 0), ImGuiChildFlags_Borders);
-                for (const auto& line : lines) {
-                    ImGui::TextWrapped("%s", line.c_str());
-                }
-                if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 8.0f) {
-                    ImGui::SetScrollHereY(1.0f);
-                }
-                ImGui::EndChild();
+                draw_logs_tab();
                 ImGui::EndTabItem();
             }
             if (ImGui::BeginTabItem(text(Text::ScriptsTab))) {
-                lua_scripts::draw_manager_tab(language_);
+                draw_scripts_tab();
+                ImGui::EndTabItem();
+            }
+            if (ImGui::BeginTabItem(text(Text::SettingsTab))) {
+                draw_settings_tab();
                 ImGui::EndTabItem();
             }
             lua_scripts::draw_registered_tabs();
@@ -958,11 +1127,19 @@ private:
     bool spawn_enter_vehicle_{};
     bool spawn_unlocked_{};
     int speed_unit_{1};
+    UINT menu_hotkey_primary_{VK_INSERT};
+    UINT menu_hotkey_secondary_{VK_F5};
+    UINT waypoint_hotkey_{VK_F6};
     const WeaponPreset* selected_weapon_{};
     int weapon_category_{-1};
     int weapon_ammo_amount_{30};
     ImGuiTextFilter weapon_filter_;
     float stamina_recharge_{1.0f};
+    float move_rate_{1.5f};
+    int vehicle_extra_id_{};
+    int vehicle_light_mode_{};
+    static constexpr Text vehicle_light_mode_keys_[]{Text::VehicleLightsNormal, Text::VehicleLightsOff,
+        Text::VehicleLightsOn, Text::VehicleLightsOnThree};
     std::uint32_t selected_weather_{};
     bool class_registered_{};
     bool win32_ready_{};

@@ -100,6 +100,7 @@ install(TARGETS gta6master_app gta6master_cli gta6master_module RUNTIME DESTINAT
 install(FILES README.md README.zh-CN.md 使用说明.txt LICENSE DESTINATION .)
 install(FILES analysis/pc-modifier-review.md analysis/pc-config-xrefs.tsv
     analysis/native-analysis-scarlett-1.0.2.1.md
+    analysis/menu-feature-comparison.md
     analysis/ps5-feature-port.md analysis/native-handlers-scarlett-1.0.2.1.tsv
     analysis/vehicle-spawn-scarlett.md analysis/weapon-acquisition-scarlett.md
     analysis/ps5-weapon-catalog.csv
@@ -113,6 +114,9 @@ install(FILES LICENSE-Lua-5.4.txt DESTINATION .)
 
 if(BUILD_TESTING)
     add_executable(victory-gta6master-test-host WIN32 tests/host.cpp)
+    add_executable(gta6master_native_context_test tests/native_context.cpp)
+    target_include_directories(gta6master_native_context_test PRIVATE src)
+    add_test(NAME native_call_context_limits COMMAND gta6master_native_context_test)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

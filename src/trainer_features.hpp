@@ -9,7 +9,7 @@
 namespace trainer_features {
 
 enum class Toggle {
-    NoRagdoll, Invisible, LongBreath, InfiniteBreath, NoGrab, BulletproofTyres,
+    NoRagdoll, Invisible, InfiniteBreath, NoGrab, BulletproofTyres,
     BulletProof, FireProof, ExplosionProof, MeleeProof,
     VehicleInvincible, AutoRepair, Noclip, Nitro, Count
 };
@@ -21,8 +21,6 @@ bool enabled(Toggle feature) noexcept;
 bool set_enabled(Toggle feature, bool value);
 bool armour_available() noexcept;
 bool refill_armour();
-bool fuel_available() noexcept;
-bool refill_fuel();
 bool tracker_available() noexcept;
 bool tracker_pending() noexcept;
 bool remove_vehicle_tracker();
