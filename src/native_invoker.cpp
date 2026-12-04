@@ -19,7 +19,6 @@
 #include <string>
 #include <string_view>
 #include <thread>
-#include <unordered_set>
 #include <unordered_map>
 #include <vector>
 
@@ -28,7 +27,6 @@ namespace {
 
 constexpr DWORD kGameTimestamp = 0x6AF783D4;
 constexpr DWORD kGameImageSize = 0x0B06D000;
-constexpr std::size_t kMaxImageSearches = 400000;
 constexpr std::size_t kMaxQueuedActions = 256;
 constexpr std::size_t kActionsPerScriptTick = 64;
 
@@ -124,15 +122,15 @@ bool matches_game_image(std::uintptr_t base) {
         nt->OptionalHeader.SizeOfImage == kGameImageSize;
 }
 
-std::uintptr_t find_darner_image() {
-    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+std::uintptr_t find_game_image() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
     if (snapshot == INVALID_HANDLE_VALUE) return 0;
 
     MODULEENTRY32W module{};
     module.dwSize = sizeof(module);
     std::uintptr_t found{};
     for (BOOL more = Module32FirstW(snapshot, &module); more; more = Module32NextW(snapshot, &module)) {
-        if (!std::wstring_view(module.szModule).starts_with(L"darner-image-")) continue;
         const auto base = reinterpret_cast<std::uintptr_t>(module.modBaseAddr);
         if (!matches_game_image(base)) continue;
         if (found) {
@@ -142,37 +140,6 @@ std::uintptr_t find_darner_image() {
         found = base;
     }
     CloseHandle(snapshot);
-    return found;
-}
-std::uintptr_t find_game_image() {
-    if (const auto darner = find_darner_image()) return darner;
-
-    SYSTEM_INFO system{};
-    GetSystemInfo(&system);
-    auto address = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress);
-    const auto maximum = reinterpret_cast<std::uintptr_t>(system.lpMaximumApplicationAddress);
-    std::unordered_set<std::uintptr_t> visited;
-    std::uintptr_t found{};
-    std::size_t queried{};
-
-    while (address < maximum && queried < kMaxImageSearches) {
-        MEMORY_BASIC_INFORMATION region{};
-        if (!VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region)) ||
-            region.RegionSize == 0) break;
-        ++queried;
-
-        const auto allocation = reinterpret_cast<std::uintptr_t>(region.AllocationBase);
-        if (region.State == MEM_COMMIT && region.Type == MEM_IMAGE &&
-            allocation == reinterpret_cast<std::uintptr_t>(region.BaseAddress) &&
-            visited.insert(allocation).second && matches_game_image(allocation)) {
-            if (found) return 0;
-            found = allocation;
-        }
-
-        const auto next = reinterpret_cast<std::uintptr_t>(region.BaseAddress) + region.RegionSize;
-        if (next <= address) break;
-        address = next;
-    }
     return found;
 }
 
