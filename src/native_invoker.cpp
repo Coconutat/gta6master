@@ -4,6 +4,7 @@
 #include "game_features.hpp"
 
 #include <Windows.h>
+#include <TlHelp32.h>
 #include <MinHook.h>
 #include <intrin.h>
 
@@ -123,7 +124,30 @@ bool matches_game_image(std::uintptr_t base) {
         nt->OptionalHeader.SizeOfImage == kGameImageSize;
 }
 
+std::uintptr_t find_darner_image() {
+    const HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+
+    MODULEENTRY32W module{};
+    module.dwSize = sizeof(module);
+    std::uintptr_t found{};
+    for (BOOL more = Module32FirstW(snapshot, &module); more; more = Module32NextW(snapshot, &module)) {
+        if (!std::wstring_view(module.szModule).starts_with(L"darner-image-")) continue;
+        const auto base = reinterpret_cast<std::uintptr_t>(module.modBaseAddr);
+        if (!matches_game_image(base)) continue;
+        if (found) {
+            found = 0;
+            break;
+        }
+        found = base;
+    }
+    CloseHandle(snapshot);
+    return found;
+}
+
 std::uintptr_t find_game_image() {
+    if (const auto darner = find_darner_image()) return darner;
+
     SYSTEM_INFO system{};
     GetSystemInfo(&system);
     auto address = reinterpret_cast<std::uintptr_t>(system.lpMinimumApplicationAddress);
