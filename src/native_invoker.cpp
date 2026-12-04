@@ -144,7 +144,6 @@ std::uintptr_t find_darner_image() {
     CloseHandle(snapshot);
     return found;
 }
-
 std::uintptr_t find_game_image() {
     if (const auto darner = find_darner_image()) return darner;
 
