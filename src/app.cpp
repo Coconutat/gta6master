@@ -584,6 +584,9 @@ private:
         ImGui::BeginDisabled(!game_features::player_clean_available());
         if (ImGui::Button(text(Text::CleanPlayer))) game_features::clean_player();
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::launch_upward_available());
+        if (ImGui::Button(text(Text::LaunchUpward))) game_features::launch_upward();
+        ImGui::EndDisabled();
         ImGui::SetNextItemWidth(220.0f * dpi_scale_);
         if (ImGui::SliderFloat(text(Text::MoveRate), &move_rate_, 0.2f, 5.0f, "%.1fx"))
             game_features::set_move_rate_multiplier(move_rate_);
@@ -607,8 +610,14 @@ private:
                 feature == trainer_features::Toggle::InfiniteBreath ? Text::InfiniteBreath :
                 feature == trainer_features::Toggle::NoGrab ? Text::NoGrab : Text::Noclip;
             bool enabled = trainer_features::enabled(feature);
-            ImGui::BeginDisabled(!trainer_features::available(feature));
+            const bool feature_available = trainer_features::available(feature);
+            ImGui::BeginDisabled(!feature_available);
             if (ImGui::Checkbox(text(label), &enabled)) trainer_features::set_enabled(feature, enabled);
+            if (!feature_available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+                const auto unavailable_message = feature == trainer_features::Toggle::NoGrab ?
+                    Text::NoGrabUnavailable : Text::NoRagdollUnavailable;
+                ImGui::SetTooltip("%s", text(unavailable_message));
+            }
             ImGui::EndDisabled();
         }
         for (const auto feature : {trainer_features::Toggle::BulletProof, trainer_features::Toggle::FireProof,
@@ -856,6 +865,26 @@ private:
         if (ImGui::Button(text(Text::CleanVehicle))) game_features::clean_current_vehicle();
         if (ImGui::Button(text(Text::UprightVehicle))) game_features::upright_current_vehicle();
         ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_handbrake_available());
+        if (ImGui::Button(text(Text::HandbrakeOn))) game_features::set_vehicle_handbrake(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::HandbrakeOff))) game_features::set_vehicle_handbrake(false);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_burnout_available());
+        if (ImGui::Button(text(Text::BurnoutOn))) game_features::set_vehicle_burnout(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::BurnoutOff))) game_features::set_vehicle_burnout(false);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_alarm_available());
+        if (ImGui::Button(text(Text::AlarmOn))) game_features::set_vehicle_alarm(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::AlarmOff))) game_features::set_vehicle_alarm(false);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_seatbelt_available());
+        if (ImGui::Button(text(Text::SeatbeltOn))) game_features::set_vehicle_seatbelt(true);
+        ImGui::SameLine();
+        if (ImGui::Button(text(Text::SeatbeltOff))) game_features::set_vehicle_seatbelt(false);
+        ImGui::EndDisabled();
         ImGui::SeparatorText(text(Text::VehicleLightingDoorsSection));
         if (ImGui::BeginCombo(text(Text::VehicleLights), text(vehicle_light_mode_keys_[vehicle_light_mode_]))) {
             for (int mode = 0; mode < static_cast<int>(std::size(vehicle_light_mode_keys_)); ++mode) {
@@ -873,10 +902,12 @@ private:
         ImGui::SameLine();
         if (ImGui::Button(text(Text::CloseVehicleDoors))) game_features::close_vehicle_doors();
         ImGui::EndDisabled();
-        ImGui::BeginDisabled(!game_features::vehicle_lighting_controls_available());
+        ImGui::BeginDisabled(!game_features::vehicle_hazards_available());
         if (ImGui::Button(text(Text::HazardsOn))) game_features::set_vehicle_hazards(true);
         ImGui::SameLine();
         if (ImGui::Button(text(Text::HazardsOff))) game_features::set_vehicle_hazards(false);
+        ImGui::EndDisabled();
+        ImGui::BeginDisabled(!game_features::vehicle_interior_light_available());
         if (ImGui::Button(text(Text::InteriorLightOn))) game_features::set_vehicle_interior_light(true);
         ImGui::SameLine();
         if (ImGui::Button(text(Text::InteriorLightOff))) game_features::set_vehicle_interior_light(false);

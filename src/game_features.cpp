@@ -61,6 +61,10 @@ constexpr std::uint64_t kGetCurrentPedWeapon = 0x465FE2ABC5781BB4;
 constexpr std::uint64_t kSetCurrentPedWeapon = 0xAB6883F352096D4D;
 constexpr std::uint64_t kDoesEntityExist = 0xD1F0E9882BD42914;
 constexpr std::uint64_t kSetVehicleEngineOn = 0x3465D18749B305EB;
+constexpr std::uint64_t kSetPedCanBeKnockedOffVehicle = 0xE4B883B7859ACA96;
+constexpr std::uint64_t kSetVehicleAlarm = 0xAF1B44ADE11A2AB3;
+constexpr std::uint64_t kSetVehicleBurnout = 0x59D3075D3CDA5945;
+constexpr std::uint64_t kSetVehicleHandbrake = 0x3B1668EF6E41AE51;
 constexpr std::uint64_t kSetVehicleDoorOpen = 0x5B98DBEDAAF31C6D;
 constexpr std::uint64_t kSetVehicleDoorsShut = 0xA4EE0DA55B00329B;
 constexpr std::uint64_t kSetVehicleLights = 0x6AD351829D60F5F1;
@@ -141,6 +145,9 @@ native_invoker::Ped g_no_gravity_ped{};
 std::atomic<bool> g_vehicle_no_gravity_enabled{};
 std::atomic<bool> g_vehicle_no_gravity_pending{};
 native_invoker::Entity g_no_gravity_vehicle{};
+bool g_vehicle_burnout_enabled{};
+native_invoker::Entity g_vehicle_burnout_target{};
+ULONGLONG g_vehicle_burnout_last_apply{};
 std::atomic<bool> g_infinite_ammo_enabled{};
 std::atomic<bool> g_infinite_stamina_enabled{};
 native_invoker::Ped g_infinite_stamina_ped{};
@@ -464,6 +471,42 @@ bool finite_rotation(const NativeVector3& rotation) noexcept {
     return std::isfinite(rotation.x) && std::isfinite(rotation.y) && std::isfinite(rotation.z);
 }
 
+void stop_vehicle_burnout() noexcept {
+    if (g_vehicle_burnout_target.IsValid() &&
+        native_invoker::find_handler(kSetVehicleBurnout) &&
+        native_invoker::invoke<bool>(kDoesEntityExist, g_vehicle_burnout_target)) {
+        native_invoker::invoke<void>(kSetVehicleBurnout, g_vehicle_burnout_target, false);
+    }
+    g_vehicle_burnout_enabled = false;
+    g_vehicle_burnout_target = {};
+    g_vehicle_burnout_last_apply = 0;
+}
+
+void tick_vehicle_burnout() noexcept {
+    if (!g_vehicle_burnout_enabled || g_stopping) return;
+
+    const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
+    const auto vehicle = ped.IsValid() ?
+        native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false) :
+        native_invoker::Entity{};
+    if (!vehicle.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, vehicle)) {
+        stop_vehicle_burnout();
+        return;
+    }
+
+    const auto now = GetTickCount64();
+    const bool target_changed = !(vehicle == g_vehicle_burnout_target);
+    if (target_changed && g_vehicle_burnout_target.IsValid() &&
+        native_invoker::invoke<bool>(kDoesEntityExist, g_vehicle_burnout_target)) {
+        native_invoker::invoke<void>(kSetVehicleBurnout, g_vehicle_burnout_target, false);
+    }
+    if (target_changed || now - g_vehicle_burnout_last_apply >= 750) {
+        native_invoker::invoke<void>(kSetVehicleBurnout, vehicle, true);
+        g_vehicle_burnout_target = vehicle;
+        g_vehicle_burnout_last_apply = now;
+    }
+}
+
 float angle_difference(float first, float second) noexcept {
     const float difference = std::fmod(std::abs(first - second), 360.0f);
     return std::min(difference, 360.0f - difference);
@@ -520,6 +563,7 @@ void tick() {
     player_progress::tick();
     trainer_features::tick();
     tick_weapon_acquisition();
+    tick_vehicle_burnout();
     if (!g_stopping && g_fast_run_enabled.load(std::memory_order_acquire)) {
         const auto ped = native_invoker::invoke<native_invoker::Ped>(kGetPlayerPed, std::int32_t{0});
         if (!ped.IsValid() || !native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
@@ -628,6 +672,7 @@ bool shutdown() {
     if (!native_invoker::ready()) return true;
     if (!native_invoker::queue([] {
         g_stopping = true;
+        stop_vehicle_burnout();
         if (g_fast_run_enabled.exchange(false, std::memory_order_acq_rel) &&
             g_fast_run_ped.IsValid() && native_invoker::find_handler(kSetPedMoveRateOverride) &&
             native_invoker::invoke<bool>(kDoesEntityExist, g_fast_run_ped))
@@ -697,6 +742,74 @@ bool set_vehicle_engine(bool enabled) {
     });
 }
 
+bool vehicle_handbrake_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleHandbrake});
+}
+
+bool vehicle_burnout_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleBurnout});
+}
+
+bool vehicle_alarm_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleAlarm});
+}
+
+bool vehicle_seatbelt_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetPedCanBeKnockedOffVehicle});
+}
+
+bool set_vehicle_handbrake(bool enabled) {
+    if (!vehicle_handbrake_available()) return false;
+    return queue_vehicle_action(Text::VehicleHandbrakeQueued, [enabled](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleHandbrake, vehicle, enabled);
+        return enabled ? Text::VehicleHandbrakeEnabled : Text::VehicleHandbrakeDisabled;
+    });
+}
+
+bool set_vehicle_burnout(bool enabled) {
+    if (!vehicle_burnout_available()) return false;
+    return queue_vehicle_action(Text::VehicleBurnoutQueued, [enabled](native_invoker::Entity vehicle) {
+        if (!enabled) {
+            if (g_vehicle_burnout_target.IsValid() && !(vehicle == g_vehicle_burnout_target) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_vehicle_burnout_target)) {
+                native_invoker::invoke<void>(kSetVehicleBurnout, g_vehicle_burnout_target, false);
+            }
+            native_invoker::invoke<void>(kSetVehicleBurnout, vehicle, false);
+            g_vehicle_burnout_enabled = false;
+            g_vehicle_burnout_target = {};
+            g_vehicle_burnout_last_apply = 0;
+        } else {
+            if (g_vehicle_burnout_target.IsValid() && !(vehicle == g_vehicle_burnout_target) &&
+                native_invoker::invoke<bool>(kDoesEntityExist, g_vehicle_burnout_target)) {
+                native_invoker::invoke<void>(kSetVehicleBurnout, g_vehicle_burnout_target, false);
+            }
+            native_invoker::invoke<void>(kSetVehicleBurnout, vehicle, true);
+            g_vehicle_burnout_enabled = true;
+            g_vehicle_burnout_target = vehicle;
+            g_vehicle_burnout_last_apply = GetTickCount64();
+        }
+        return enabled ? Text::VehicleBurnoutEnabled : Text::VehicleBurnoutDisabled;
+    });
+}
+
+bool set_vehicle_alarm(bool enabled) {
+    if (!vehicle_alarm_available()) return false;
+    return queue_vehicle_action(Text::VehicleAlarmQueued, [enabled](native_invoker::Entity vehicle) {
+        native_invoker::invoke<void>(kSetVehicleAlarm, vehicle, enabled);
+        return enabled ? Text::VehicleAlarmEnabled : Text::VehicleAlarmDisabled;
+    });
+}
+
+bool set_vehicle_seatbelt(bool enabled) {
+    if (!vehicle_seatbelt_available()) return false;
+    return queue_player_action("Seatbelt", Text::VehicleSeatbeltQueued, [enabled](native_invoker::Ped ped) {
+        const auto vehicle = native_invoker::invoke<native_invoker::Entity>(kGetVehiclePedIsIn, ped, false);
+        if (!vehicle.IsValid()) return Text::VehicleRequired;
+        native_invoker::invoke<void>(kSetPedCanBeKnockedOffVehicle, ped, enabled ? 1 : 0);
+        return enabled ? Text::VehicleSeatbeltEnabled : Text::VehicleSeatbeltDisabled;
+    });
+}
+
 bool vehicle_lights_available() noexcept {
     return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleLights});
 }
@@ -731,13 +844,16 @@ bool close_vehicle_doors() {
     });
 }
 
-bool vehicle_lighting_controls_available() noexcept {
-    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn,
-        kSetVehicleIndicatorLights, kSetVehicleInteriorLight});
+bool vehicle_hazards_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleIndicatorLights});
+}
+
+bool vehicle_interior_light_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kSetVehicleInteriorLight});
 }
 
 bool set_vehicle_hazards(bool enabled) {
-    if (!vehicle_lighting_controls_available()) return false;
+    if (!vehicle_hazards_available()) return false;
     return queue_vehicle_action(Text::VehicleHazardsQueued, [enabled](native_invoker::Entity vehicle) {
         native_invoker::invoke<void>(kSetVehicleIndicatorLights, vehicle, false, enabled);
         native_invoker::invoke<void>(kSetVehicleIndicatorLights, vehicle, true, enabled);
@@ -746,7 +862,7 @@ bool set_vehicle_hazards(bool enabled) {
 }
 
 bool set_vehicle_interior_light(bool enabled) {
-    if (!vehicle_lighting_controls_available()) return false;
+    if (!vehicle_interior_light_available()) return false;
     return queue_vehicle_action(Text::VehicleInteriorLightQueued, [enabled](native_invoker::Entity vehicle) {
         native_invoker::invoke<void>(kSetVehicleInteriorLight, vehicle, enabled);
         return enabled ? Text::VehicleInteriorLightEnabled : Text::VehicleInteriorLightDisabled;
@@ -1074,6 +1190,30 @@ bool restore_health() {
         gta6master_log::write("Restore health readback. before=" + std::to_string(before) +
             ", maximum=" + std::to_string(maximum) + ", after=" + std::to_string(after));
         return after >= maximum ? Text::HealthRestored : Text::HealthFailed;
+    });
+}
+
+bool launch_upward_available() noexcept {
+    return handlers_available({kGetPlayerPed, kGetVehiclePedIsIn, kDoesEntityExist,
+        kGetEntitySpeedVector, kSetEntityVelocity});
+}
+
+bool launch_upward() {
+    if (!launch_upward_available()) return false;
+    return queue_player_action("Launch upward", Text::LaunchUpwardQueued, [](native_invoker::Ped ped) {
+        native_invoker::Entity target = native_invoker::invoke<native_invoker::Entity>(
+            kGetVehiclePedIsIn, ped, false);
+        if (!target.IsValid()) target = ped;
+        if (!native_invoker::invoke<bool>(kDoesEntityExist, target)) return Text::LocalPlayerNotReady;
+        const auto velocity = native_invoker::invoke<NativeVector3>(kGetEntitySpeedVector, target, false);
+        if (!finite_rotation(velocity)) return Text::ActionFailed;
+        native_invoker::invoke<void>(kSetEntityVelocity, target,
+            NativeVector3{velocity.x, velocity.y, 18.0f, 0.0f});
+        gta6master_log::write("Upward launch requested. target=" +
+            std::string(target == ped ? "player" : "current vehicle") +
+            ", retained horizontal velocity=" + std::to_string(velocity.x) + "," +
+            std::to_string(velocity.y) + ", vertical velocity=18 m/s.");
+        return Text::LaunchUpwardSent;
     });
 }
 

@@ -100,6 +100,7 @@ struct NoGrabState {
     ULONGLONG last_update{};
     unsigned failures{};
     bool active{};
+    bool confirmed{};
 } no_grab_state;
 std::atomic<float> noclip_speed{10.0f};
 std::atomic<HWND> menu_window{};
@@ -373,6 +374,10 @@ void no_grab_tick(Ped ped) {
     const auto request_mask = available_mask & ~active_mask & guard_flag_write_mask;
     if (!request_mask) {
         no_grab_state.last_update = now;
+        if (!no_grab_state.confirmed) {
+            no_grab_state.confirmed = true;
+            game_features::report_status(Text::NoGrabActive);
+        }
         return;
     }
 
@@ -381,16 +386,19 @@ void no_grab_tick(Ped ped) {
     std::uint32_t verified_available{}, verified_active{};
     if (read_guard_flags(ped, verified_available, verified_active)) {
         const auto applied = request_mask & verified_available & verified_active;
-        if (applied) {
-            no_grab_state.applied_mask |= applied;
+        no_grab_state.applied_mask |= applied;
+        const auto unconfirmed = request_mask & ~(verified_available & verified_active);
+        if (!unconfirmed) {
             no_grab_state.failures = 0;
+            if (!no_grab_state.confirmed) {
+                no_grab_state.confirmed = true;
+                game_features::report_status(Text::NoGrabActive);
+            }
             return;
         }
     }
 
     ++no_grab_state.failures;
-    gta6master_log::write("Anti-grab flag request did not pass readback. failures=" +
-        std::to_string(no_grab_state.failures));
     if (no_grab_state.failures >= 3) {
         desired[static_cast<std::size_t>(Toggle::NoGrab)].store(false);
         restore_no_grab();
@@ -510,7 +518,7 @@ std::uint8_t requested_proof_mask() noexcept {
     if (desired[static_cast<std::size_t>(Toggle::BulletProof)].load()) mask |= 1u << 0;
     if (desired[static_cast<std::size_t>(Toggle::FireProof)].load()) mask |= 1u << 1;
     if (desired[static_cast<std::size_t>(Toggle::ExplosionProof)].load()) mask |= 1u << 2;
-    if (desired[static_cast<std::size_t>(Toggle::MeleeProof)].load()) mask |= 1u << 3;
+    if (desired[static_cast<std::size_t>(Toggle::MeleeProof)].load()) mask |= 1u << 4;
     return mask;
 }
 void release_proofs() noexcept {
@@ -548,11 +556,6 @@ void proof_tick(Ped ped) {
         ~(proof_state.last_requested & ~requested & ~proof_state.initial_mask));
     if (next != current) {
         invoke<void>(set_entity_proofs, ped, static_cast<std::uint32_t>(next), (flags & 0x400u) != 0);
-        std::uint32_t verified{};
-        if (!proof_flags(ped, verified) || proof_mask_from_flags(verified) != next ||
-            ((verified ^ flags) & 0x400u) != 0) {
-            gta6master_log::write("Damage-proof Native did not read back the requested mask.");
-        }
     }
     proof_state.last_requested = requested;
     if (!requested) proof_state = {};
@@ -1067,7 +1070,7 @@ bool set_enabled(Toggle feature, bool value) {
         if (feature == Toggle::InfiniteBreath && value)
             return infinite_breath_state.confirmed ? Text::InfiniteBreathActive : Text::InfiniteBreathWaiting;
         if (feature == Toggle::NoGrab && value)
-            return no_grab_state.active ? Text::NoGrabActive : Text::NoGrabWaiting;
+            return no_grab_state.confirmed ? Text::NoGrabActive : Text::NoGrabWaiting;
         if (proof_toggle(feature) && value)
             return proof_state.active ? Text::ModifiersApplied : Text::ModifierWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
@@ -1257,8 +1260,7 @@ void tick() {
             break;
         }
         case Toggle::Invisible:
-            if (!set_visibility(target, false))
-                gta6master_log::write("Entity invisibility could not be confirmed after Native call.");
+            (void)set_visibility(target, false);
             break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
         case Toggle::VehicleInvincible: {

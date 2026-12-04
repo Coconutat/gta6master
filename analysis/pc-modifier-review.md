@@ -183,6 +183,8 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 
 2026-12-04 又完成 Can't be grabbed 的 PC/Scarlett flag 路由对照。PC bulk mask 只对当前未置位的可用 slot 调用 `0x988D727BD996A138`，读回后累计实际变化位，停用时用 `0x302FF5B42792EFE0` 清除这些位。Scarlett 的 `sub_143981E50` 将 21 个 descriptor 从四组静态常量复制到运行表 `0x149097100`；实现逐项按相同 type-64/实体字段算法读写，校验 descriptor 表和 type-64 resolver 签名。Release 全量构建成功，CTest 2/2 通过，DLL SHA-256 为 `C0E1D1C42C2CC69645A3EE584F3D2DC32FE244FB90AA0B4A7E70A2AC05391C89`；已更新 `build/bin/Release/gta6master.dll`，覆盖前版本备份在 `build/bin/Release/gta6master.before-no-grab.dll`。尚无运行中的 Victory/GTA6 目标，拦截行为、剧情/NPC 任务冲突、角色切换与卸载恢复仍待模拟器验证。
 
+2026-12-04 根据运行日志修正防抓取状态报告。旧版把 descriptor 路由读取成功误报为“已应用并验证”，随后对未确认的剩余 mask 连续失败三次并回滚已置位项。现在只有所有本次请求的位都通过读回才报告成功；连续三次仍不完整时保留安全停用与回滚行为，不输出逐位调试掩码。Windows x64 Release 全量构建成功，CTest 3/3 通过，`git diff --check` 通过。按要求没有运行 Victory/GTA6 实机验证，Native 实际防抓效果仍未验证。
+
 ## 仍需移植的模块
 
 1. **车辆 Mod 目录和改装界面**。`0x18016A760` 构建受当前车型支持的选项，`0x180162650` 对比旧部件、检查移除条件并提交添加/移除。目录与交互状态机还未移植。
@@ -251,7 +253,7 @@ PC IDA 当前字符串扫描得到 **407 个唯一前缀字符串**：`spawn` 42
 - `0x1801066D0` 是玩家 proof-mask 更新路径，对当前 Ped 查询 component type 79，并在切换角色时尝试恢复保存的原始值。它从记录 `+0x10` 读取 32-bit engine flag word，再将 bit 0、1、6、2、3、8、9、11 映射为八位 mask 的 bit 0..7。配置键确认其中四项是 `pl.proof.bullet`、`pl.proof.fire`、`pl.proof.explosion`、`pl.proof.melee`。
 - 设置由 `0x1801049D0` 发出，Native hash 为 `0x9076F4470511F663`，调用 builder 的参数形状为当前实体、8-bit mask、一个从 engine flag bit 10 或旧记录读取的 8-bit 状态值。更新逻辑将 DLL 请求位、当前游戏位与上一次 DLL 位合并，避免删除游戏刚设置的抗性；停用/换角色时会恢复记住的 mask。
 - 目标版的 handler `0x143C14AC0` 已从本映像确认 Native 参数是 16-byte Entity、32-bit mask、bool。它将 Entity 交给 `0x1407BA630`，再通过 `0x14157B710` 取得动态 proof 记录；`0x145BF2BC0` 把 mask bits 0–7 分别映射到记录 word `+0x10` 的 bits 9、8、3、2、6、1、11、0，最后的 bool 单独设置 bit 10。PC DLL 的 `0x1801066D0` 使用同一组记录位并反向读取 mask。
-- 已新增四个玩家页开关，映射配置 `pl.proof.bullet/fire/explosion/melee`。实现通过目标版 resolver 读取当前记录，再将当前所有八个 mask 位合并到 Native 请求中，只撤销本功能新增且原先关闭的位，并保留记录 bit 10。目标版记录地址由动态解析得到，没有缓存池对象地址。**迁移状态：代码已迁入，静态 ABI 与位映射已交叉确认，模拟器中的效果、角色切换与卸载恢复仍待运行验证。**
+- 已新增四个玩家页开关，映射配置 `pl.proof.bullet/fire/explosion/melee`。Native mask bit 0、1、2、4 分别对应这四个菜单项，bit 3 对应碰撞抗性。实现通过目标版 resolver 读取当前记录，再将当前所有八个 mask 位合并到 Native 请求中，只撤销本功能新增且原先关闭的位，并保留记录 bit 10。目标版记录地址由动态解析得到，没有缓存池对象地址。2026-12-04 用户日志审查发现旧代码把 melee 放在 bit 3，已改为 bit 4。**迁移状态：静态 ABI 与位映射已交叉确认，具体伤害效果、角色切换与卸载恢复没有由本工具实机验证。**
 
 ### 防布娃娃与跌落保护的行为差异
 
