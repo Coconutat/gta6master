@@ -37,9 +37,8 @@ constexpr std::uint64_t kSetEntityProofs = 0x9076F4470511F663;
 constexpr std::uint64_t kGetEntityCanBeDamaged = 0x0D0FFA028A20618C;
 constexpr std::uint64_t kSetEntityCanBeDamaged = 0x46F179E0F2F92ADD;
 constexpr std::uint64_t kRestorePedStamina = 0x76405DE098A97F2F;
-constexpr std::uint64_t kRaisePlayerWantedLevel = 0x88C97E5E37D82C5F;
+constexpr std::uint64_t kSetPlayerWantedLevel = 0x88C97E5E37D82C5F;
 constexpr std::uint64_t kSetMaxWantedLevel = 0x11DC91E6D75B42D3;
-constexpr std::uint64_t kClearPlayerWantedLevel = 0x6D738559B1B46693;
 constexpr std::uint64_t kDisablePlayerWantedLevel = 0xC6E004E4798B2EC7;
 constexpr std::uint64_t kSetEveryoneIgnorePlayer = 0x76DA47ADCB9CF589;
 constexpr std::uint64_t kSetPoliceIgnorePlayer = 0x3CDC5451252F7504;
@@ -945,7 +944,7 @@ void tick() {
         if (ped.IsValid() && native_invoker::invoke<bool>(kDoesEntityExist, ped)) {
             native_invoker::invoke<void>(kSetMaxWantedLevel, std::int32_t{0});
             if (native_invoker::invoke<std::int32_t>(kGetPlayerWantedLevel, ped) > 0)
-                native_invoker::invoke<void>(kClearPlayerWantedLevel, ped);
+                native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
         }
         g_never_wanted_last_apply = GetTickCount64();
     }
@@ -2917,8 +2916,7 @@ bool restore_stamina() {
 bool wanted_level_available() noexcept {
     return native_invoker::ready() &&
         native_invoker::find_handler(kGetPlayerPed) &&
-        native_invoker::find_handler(kClearPlayerWantedLevel) &&
-        native_invoker::find_handler(kRaisePlayerWantedLevel) &&
+        native_invoker::find_handler(kSetPlayerWantedLevel) &&
         native_invoker::find_handler(kSetMaxWantedLevel);
 }
 
@@ -2957,23 +2955,21 @@ bool clear_wanted_level() {
     }
     return queue_player_action("Clear wanted level", Text::WantedClearQueued,
         [](native_invoker::Ped ped) {
-            native_invoker::invoke<void>(kClearPlayerWantedLevel, ped);
+            native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
             return Text::WantedClearSent;
         });
 }
 
 bool set_wanted_level(int level) {
     if (!native_invoker::ready() || !native_invoker::find_handler(kGetPlayerPed) ||
-        !native_invoker::find_handler(kClearPlayerWantedLevel) ||
-        !native_invoker::find_handler(kRaisePlayerWantedLevel)) {
+        !native_invoker::find_handler(kSetPlayerWantedLevel)) {
         g_status.store(Text::WantedHandlersUnavailable, std::memory_order_release);
         return false;
     }
     const auto clamped = static_cast<std::int32_t>((std::clamp)(level, 0, 6));
     return queue_player_action("Set wanted level", Text::WantedSetQueued,
         [clamped](native_invoker::Ped ped) {
-            native_invoker::invoke<void>(kClearPlayerWantedLevel, ped);
-            if (clamped > 0) native_invoker::invoke<void>(kRaisePlayerWantedLevel, ped, clamped);
+            native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, clamped);
             gta6master_log::write("Player wanted level requested: " + std::to_string(clamped) + ".");
             return Text::WantedSetSent;
         });
@@ -3021,7 +3017,7 @@ bool set_max_wanted_level(int level) {
 }
 
 bool never_wanted_available() noexcept {
-    return handlers_available({kGetPlayerPed, kDoesEntityExist, kClearPlayerWantedLevel,
+    return handlers_available({kGetPlayerPed, kDoesEntityExist, kSetPlayerWantedLevel,
         kGetMaxWantedLevel, kSetMaxWantedLevel, kGetPlayerWantedLevel});
 }
 
@@ -3056,7 +3052,7 @@ bool toggle_never_wanted() {
         if (enable) {
             native_invoker::invoke<void>(kSetMaxWantedLevel, std::int32_t{0});
             if (native_invoker::invoke<std::int32_t>(kGetPlayerWantedLevel, ped) > 0)
-                native_invoker::invoke<void>(kClearPlayerWantedLevel, ped);
+                native_invoker::invoke<void>(kSetPlayerWantedLevel, ped, std::int32_t{0});
             g_never_wanted_enabled.store(true, std::memory_order_release);
             g_never_wanted_last_apply = GetTickCount64();
             g_status.store(Text::NeverWantedEnabled, std::memory_order_release);
