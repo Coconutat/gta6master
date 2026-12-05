@@ -114,6 +114,8 @@ bool matches_game_image(std::uintptr_t base) {
     MEMORY_BASIC_INFORMATION region{};
     if (!VirtualQuery(reinterpret_cast<const void*>(base), &region, sizeof(region)) ||
         region.State != MEM_COMMIT || region.AllocationBase != reinterpret_cast<void*>(base)) return false;
+    // PAGE_NOACCESS and PAGE_GUARD would fault on the header read below.
+    if ((region.Protect & (PAGE_NOACCESS | PAGE_GUARD)) != 0) return false;
     const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
     if (dos->e_magic != IMAGE_DOS_SIGNATURE || dos->e_lfanew < 0 || dos->e_lfanew > 0xF00) return false;
     const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS64*>(base + dos->e_lfanew);
@@ -123,10 +125,44 @@ bool matches_game_image(std::uintptr_t base) {
         nt->OptionalHeader.SizeOfImage == kGameImageSize;
 }
 
+// Runners that map the Xbox image into their own process instead of loading it
+// through the Windows loader do not always expose it in the module snapshot.
+// Walk the address space and accept a single memory region whose header matches
+// the supported build, so the DLL can still start under those runners.
+std::uintptr_t scan_game_image() {
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    auto address = reinterpret_cast<std::uintptr_t>(info.lpMinimumApplicationAddress);
+    const auto maximum = reinterpret_cast<std::uintptr_t>(info.lpMaximumApplicationAddress);
+    std::uintptr_t found{};
+    MEMORY_BASIC_INFORMATION region{};
+    while (address < maximum) {
+        if (!VirtualQuery(reinterpret_cast<const void*>(address), &region, sizeof(region))) break;
+        const auto base = reinterpret_cast<std::uintptr_t>(region.BaseAddress);
+        const auto next = base + region.RegionSize;
+        if (region.State == MEM_COMMIT &&
+            base == reinterpret_cast<std::uintptr_t>(region.AllocationBase) &&
+            matches_game_image(base)) {
+            if (found) {
+                gta6master_log::write("Two mapped game images were found; none is used.");
+                return 0;
+            }
+            found = base;
+        }
+        if (next <= address) break;
+        address = next;
+    }
+    if (found) {
+        gta6master_log::write("Game image found at 0x" + std::to_string(found) +
+            " by scanning the address space.");
+    }
+    return found;
+}
+
 std::uintptr_t find_game_image() {
     const HANDLE snapshot = CreateToolhelp32Snapshot(
         TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, GetCurrentProcessId());
-    if (snapshot == INVALID_HANDLE_VALUE) return 0;
+    if (snapshot == INVALID_HANDLE_VALUE) return scan_game_image();
 
     MODULEENTRY32W module{};
     module.dwSize = sizeof(module);
@@ -141,7 +177,8 @@ std::uintptr_t find_game_image() {
         found = base;
     }
     CloseHandle(snapshot);
-    return found;
+    if (found) return found;
+    return scan_game_image();
 }
 
 std::uintptr_t unique_match(std::uintptr_t start, std::size_t size, std::string_view text,
