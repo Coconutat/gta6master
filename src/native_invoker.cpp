@@ -2,6 +2,7 @@
 #include "logger.hpp"
 #include "process_memory.hpp"
 #include "game_features.hpp"
+#include "focus_lock.hpp"
 
 #include <Windows.h>
 #include <TlHelp32.h>
@@ -399,6 +400,7 @@ bool initialize() {
         g_handler_count.store(0, std::memory_order_release);
         return false;
     }
+    focus_lock::prepare(image_base, g_runtime.text_start, g_runtime.text_end);
     g_ready.store(true, std::memory_order_release);
     set_status(L"Native runtime ready. " + std::to_wstring(handlers) + L" handlers.");
     return true;
@@ -415,6 +417,10 @@ bool shutdown() {
         std::lock_guard queue_lock(g_queue_mutex);
         g_queue.clear();
     }
+    if (!focus_lock::disable_hook()) {
+        set_status(L"The Focus hook could not be disabled. The DLL must remain loaded.");
+        return false;
+    }
     if (g_runtime.hook_installed) {
         const auto disabled = MH_DisableHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (disabled != MH_OK) {
@@ -424,7 +430,7 @@ bool shutdown() {
         g_hook_active.store(false, std::memory_order_release);
         unsigned idle_samples = 0;
         while (idle_samples < 10) {
-            if (g_active_hook_calls.load(std::memory_order_acquire) == 0) {
+            if (g_active_hook_calls.load(std::memory_order_acquire) == 0 && focus_lock::idle()) {
                 ++idle_samples;
             } else {
                 idle_samples = 0;
@@ -435,6 +441,10 @@ bool shutdown() {
         const auto removed = MH_RemoveHook(reinterpret_cast<void*>(g_runtime.update_all));
         if (removed != MH_OK) {
             set_status(L"The script-update hook could not be removed. The DLL must remain loaded.");
+            return false;
+        }
+        if (!focus_lock::remove_hook()) {
+            set_status(L"The Focus hook could not be removed. The DLL must remain loaded.");
             return false;
         }
         g_runtime.hook_installed = false;
