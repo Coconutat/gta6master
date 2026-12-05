@@ -8,6 +8,7 @@
 #include "trainer_features.hpp"
 #include "player_progress.hpp"
 #include "vehicle_spawn.hpp"
+#include "focus_lock.hpp"
 
 #include <d3d11.h>
 #include <wrl/client.h>
@@ -672,6 +673,15 @@ private:
             game_features::set_infinite_stamina(infinite_stamina);
         ImGui::EndDisabled();
         ImGui::TextWrapped("%s", text(Text::InfiniteStaminaHelp));
+        const bool focus_available = native_invoker::ready() && focus_lock::available();
+        ImGui::BeginDisabled(!focus_available);
+        bool infinite_focus = focus_lock::enabled();
+        if (ImGui::Checkbox(text(Text::InfiniteFocus), &infinite_focus) &&
+            !focus_lock::set_enabled(infinite_focus)) {
+            game_features::report_status(Text::InfiniteFocusFailed);
+        }
+        ImGui::EndDisabled();
+        ImGui::TextWrapped("%s", text(focus_available ? Text::InfiniteFocusHelp : Text::InfiniteFocusUnavailable));
         ImGui::BeginDisabled(!game_features::get_unstuck_available());
         if (ImGui::Button(text(Text::GetUnstuck))) game_features::get_unstuck();
         ImGui::EndDisabled();
