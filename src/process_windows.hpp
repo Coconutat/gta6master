@@ -2,7 +2,9 @@
 
 #include <windows.h>
 #include <filesystem>
+#include <algorithm>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace process_windows {
@@ -15,6 +17,16 @@ struct Target {
     std::wstring title;
     LONG64 area{};
 };
+
+inline bool has_americas_title(const std::wstring& title) noexcept {
+    constexpr std::wstring_view preferred = L"Americas";
+    if (title.size() < preferred.size()) return false;
+    for (std::size_t offset = 0; offset <= title.size() - preferred.size(); ++offset) {
+        if (CompareStringOrdinal(title.data() + offset, static_cast<int>(preferred.size()),
+                preferred.data(), static_cast<int>(preferred.size()), TRUE) == CSTR_EQUAL) return true;
+    }
+    return false;
+}
 
 inline std::wstring process_path(HANDLE process) {
     std::wstring path(32768, L'\0');
@@ -48,7 +60,11 @@ inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
     auto& targets = *reinterpret_cast<std::vector<Target>*>(param);
     for (auto& existing : targets) {
         if (existing.pid != pid) continue;
-        if (existing.area < area) existing = Target{pid, window, path, process_name, title, area};
+        const bool preferred = has_americas_title(title);
+        const bool existing_preferred = has_americas_title(existing.title);
+        if ((preferred && !existing_preferred) ||
+            (preferred == existing_preferred && existing.area < area))
+            existing = Target{pid, window, path, process_name, title, area};
         return TRUE;
     }
     targets.push_back(Target{pid, window, path, process_name, title, area});
@@ -58,6 +74,13 @@ inline BOOL CALLBACK collect_window(HWND window, LPARAM param) {
 inline std::vector<Target> find_targets() {
     std::vector<Target> targets;
     EnumWindows(collect_window, reinterpret_cast<LPARAM>(&targets));
+    std::stable_sort(targets.begin(), targets.end(), [](const Target& left, const Target& right) {
+        const bool left_preferred = has_americas_title(left.title);
+        const bool right_preferred = has_americas_title(right.title);
+        if (left_preferred != right_preferred) return left_preferred;
+        if (left.area != right.area) return left.area > right.area;
+        return left.pid < right.pid;
+    });
     return targets;
 }
 

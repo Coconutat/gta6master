@@ -33,8 +33,8 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 
 | 功能 | Native hash / Scarlett 证据 | 实现 |
 | --- | --- | --- |
-| 禁止倒地 | `0xA95AB1D54ED7C88F`；组件 getter `0x050F21C0` | 记录组件 `+0x4AC` 低四位；恢复调用 `0x00EC7D40(component, state)`，不是一律恢复 true |
-| 隐身 | Scarlett setter `0x7CD027BC15860A21`，handler `0x03C08000`；visibility resolver RVA `0x04FF0CE0` | 更正旧草案中的 `0x37B27ED0E86B4B03`，它在 Scarlett 表中是 unnamed 且只有 Entity/bool 参数。当前实现以目标组件状态捕获/恢复，并检查写入读回；第二参数相关状态位和视觉效果仍待模拟器验证 |
+| 禁止倒地 | 参考 trainer 的 `SET_PED_CAN_RAGDOLL` 菜单回调 | 持续调用 `SET_PED_CAN_RAGDOLL(ped, !enabled)`，不直接访问角色组件 |
+| 隐身 | ScriptHook VI trainer 和 gta6-menu-base `Lab4.cpp` 使用 `SET_ENTITY_VISIBLE`；gta6-menu-base 主菜单另有三参数调用 | gta6master 按命名 SDK setter 执行 `SET_ENTITY_VISIBLE(entity, !enabled)`，不以本地 handler 数据库或组件偏移重命名三参数 Native |
 | 延长憋气 | `0xD7261ADD945BD73A`；getter `0x05049640` | 早期静态分析仅确认参数形状及读取路径，不能确认单位和合法范围。该控制已从产品移除，详见 [Scarlett Native audit](native-analysis-scarlett-1.0.2.1.md)。 |
 | 护甲 | max `0x9B2B5774602469A3`，set `0xC3357AF4A6E5DEC9` | 遍历部位 0–5，按 float 上限补充；setter 参数为 Ped、float、部位 |
 | 穿墙 | freeze `0x294E68AB82610485`，frozen getter `0xA848BFF0F7C2B682`，collision `0xB7EC78A51FA7F137` | 冻结、禁碰撞、清速度，按镜头方向移动；恢复原碰撞及冻结状态 |
@@ -60,7 +60,7 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 
 ## 载具资源与氮气部件
 
-- 车辆标量 Native `0x27AF2B2CB362AC7B`：早期分析把 type-18 记录更新解释成燃油/电量。后续 Scarlett 目标分析只确认 `{Vehicle,float}` ABI、`[0,1]` 范围和记录更新，没有确认字段语义或读回结果。因此产品已删除补油按钮，也从维修路径中移除该调用，详见 [Scarlett Native audit](native-analysis-scarlett-1.0.2.1.md)。
+- 车辆标量 Native `0x27AF2B2CB362AC7B`：Scarlett 目标分析只确认 `{Vehicle,float}` ABI、`[0,1]` 范围和记录更新，没有确认字段语义或读回结果。参考 PC Lab 菜单明确用该未命名 hash 实现 `Refuel`、`Empty fuel` 和每 30 个 tick 重发 `1.0` 的无限燃油开关，因此产品保留这些逐项按参考回调实现的请求入口；界面不把它们标为已验证燃油效果，也不在维修路径调用该 Native，详见 [Scarlett Native audit](native-analysis-scarlett-1.0.2.1.md)。
 - 防弹轮胎：hash `0xCAEF901A142F5B16`。getter `0x0515D910` 组件 `+0x10` 的 `0x20` 位表示不能爆胎；保存原状态，关闭或换车时恢复。
 - 氮气部件：类别 `0xCF237743`，部件 `0x587B20F4`。添加 hash `0xF8D9720AB9633C40`，移除 hash `0xBAF45734DD937C4E`。先查询原装部件，再提交一次替换，跨更新读取安装结果；超过 5 秒不确认则停止自动安装并请求恢复。
 - 原装部件读取：`0x01244DC0(uint32_t* out, uint32_t entityId, uint32_t category)`，内部使用 getter `0x04E681D0`。数量 `+0x304`、数组 `+0x308`；**Scarlett 条目值为 `+0x20`，PS5 为 `+0x1C`**。
@@ -97,7 +97,7 @@ PS5 菜单的固定 Native 地址与表中 `database_handler_rva + 0x400000` 对
 
 ## 库存奖励增加现金
 
-保留原有直接设置余额，另外增加交易式增量入口。库存 getter `0x02EDE700`；总量查询 `0x00B1EF00(inventory, 0x7C407083, 0x96F2DE61)` 返回 int64。
+现金功能只保留交易式增量入口。库存 getter `0x02EDE700`；总量查询 `0x00B1EF00(inventory, 0x7C407083, 0x96F2DE61)` 返回 int64。
 
 Scarlett `0x0333C930` 提供真实请求构造方；`0x01BDFAB0` 深拷贝奖励数组和额外数组后才入队。实现按该构造方组织 `0x40` 字节请求，不能将普通提交入口 `0x02ED4920` 当成同一签名调用。
 

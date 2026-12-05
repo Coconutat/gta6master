@@ -24,14 +24,19 @@ constexpr std::uint64_t player = 0x2DFE46C8D8A0DAA1, exists = 0xD1F0E9882BD42914
 constexpr std::uint64_t current_vehicle = 0xE5D157829F6B52FE;
 constexpr std::uint64_t get_entity_speed = 0x5ACC207E04945AEF;
 constexpr std::uint64_t set_entity_invincible = 0x3BD903475A3C78C9;
-constexpr std::uint64_t set_entity_proofs = 0x9076F4470511F663;
-constexpr std::uint64_t get_entity_can_be_damaged = 0x0D0FFA028A20618C;
+constexpr std::uint64_t set_entity_can_be_damaged = 0x46F179E0F2F92ADD;
+constexpr std::uint64_t set_entity_has_gravity = 0x5EF7C058F31248D7;
+constexpr std::uint64_t get_entity_health = 0x158C3F087DC97878;
+constexpr std::uint64_t get_entity_max_health = 0x92E8F3C3EA28A89F;
+constexpr std::uint64_t set_entity_health = 0x742054EA53D89812;
+constexpr std::uint64_t set_vehicle_strong = 0x36077FC254CEAAEA;
+constexpr std::uint64_t set_vehicle_tyres_can_burst = 0xCAEF901A142F5B16;
+constexpr std::uint64_t set_vehicle_can_be_visibly_damaged = 0x17EEABE3B407ECE5;
 constexpr std::uint64_t set_vehicle_fixed = 0x562E51A9867EED7D;
-constexpr std::uint64_t set_entity_visible = 0x7CD027BC15860A21;
+constexpr std::uint64_t get_vehicle_body_health = 0x81CC3E91BDEEC47A;
+constexpr std::uint64_t set_entity_visible = 0x37B27ED0E86B4B03;
 constexpr std::uint64_t ragdoll = 0xA95AB1D54ED7C88F;
-constexpr std::uint64_t refill_breath = 0x16CA1E254AE061BD;
-constexpr std::uint64_t set_ped_guard_flags = 0x988D727BD996A138;
-constexpr std::uint64_t clear_ped_guard_flags = 0x302FF5B42792EFE0;
+constexpr std::uint64_t set_ped_max_time_underwater = 0xD7261ADD945BD73A;
 constexpr std::uint64_t tyres = 0xCAEF901A142F5B16;
 constexpr std::uint64_t armour_max = 0x9B2B5774602469A3, armour_set = 0xC3357AF4A6E5DEC9;
 constexpr std::uint64_t focus = 0x99BABF1DDA091077, clear_focus = 0x1B6C104179335083;
@@ -40,10 +45,12 @@ constexpr std::uint64_t ground_query = 0x9CE61954D5D63565;
 constexpr std::uint64_t coordinates = 0x6C660BB25792A0F9, heading_get = 0x91D0AAF83DCF226A;
 constexpr std::uint64_t move = 0xA3DF0FC3F6E71CA9;
 constexpr std::uint64_t freeze = 0x294E68AB82610485, is_frozen = 0xA848BFF0F7C2B682;
-constexpr std::uint64_t collision = 0xB7EC78A51FA7F137;
+constexpr std::uint64_t collision = 0xF6BAC47309907DF6;
 constexpr std::uint64_t collision_disabled = 0xF0BA562555D0522C, velocity = 0x91692E90E3664484;
+constexpr std::uint64_t only_player_damage = 0xCF6A2BCFB8CA6797;
 constexpr std::uint64_t camera_rotation = 0xA7D6A859FDAD2D4A;
 constexpr std::uint64_t model_is_ped = 0x292E82253C0F6216;
+constexpr std::uint64_t model_get = 0x6DEF2C9A2589560C;
 constexpr std::uint64_t model_request = 0x9DB903CF05D701C5;
 constexpr std::uint64_t model_loaded = 0x8D3BF9249A7145EE;
 constexpr std::uint64_t model_release = 0xD742B065B5269106;
@@ -65,22 +72,9 @@ struct Applied {
     bool active{};
     bool flag{};
     int state{};
-    unsigned failures{};
+    ULONGLONG last_apply{};
 };
 std::array<Applied, count> applied{};
-struct ProofState {
-    Ped ped{};
-    std::uint8_t initial_mask{};
-    std::uint8_t last_requested{};
-    bool active{};
-};
-ProofState proof_state;
-struct InfiniteBreathState {
-    Ped ped{};
-    ULONGLONG last_submit{};
-    unsigned failures{};
-    bool confirmed{};
-} infinite_breath_state;
 struct PedSpawnWork {
     Ped player{};
     std::uint64_t model{};
@@ -94,14 +88,6 @@ std::vector<Ped> spawned_peds;
 std::atomic<bool> ped_spawn_pending_state{};
 std::atomic<std::size_t> spawned_ped_count_state{};
 constexpr std::size_t max_spawned_peds = 8;
-struct NoGrabState {
-    Ped ped{};
-    std::uint32_t applied_mask{};
-    ULONGLONG last_update{};
-    unsigned failures{};
-    bool active{};
-    bool confirmed{};
-} no_grab_state;
 std::atomic<float> noclip_speed{10.0f};
 std::atomic<HWND> menu_window{};
 std::atomic<float> vehicle_speed_mps{std::numeric_limits<float>::quiet_NaN()};
@@ -125,7 +111,7 @@ struct TrackerRemoval {
 Entity auto_repair_vehicle{};
 ULONGLONG auto_repair_last_check{};
 ULONGLONG auto_repair_last_repair{};
-ULONGLONG vehicle_invincibility_last_check{};
+ULONGLONG vehicle_invincibility_last_apply{};
 struct Teleport {
     Ped ped{};
     Entity entity{};
@@ -161,10 +147,6 @@ template<class T> bool read(std::uintptr_t address, T& value) noexcept {
 bool handlers(std::initializer_list<std::uint64_t> hashes) noexcept {
     return ready() && std::all_of(hashes.begin(), hashes.end(), [](auto hash) { return find_handler(hash) != nullptr; });
 }
-bool proof_toggle(Toggle feature) noexcept {
-    return feature == Toggle::BulletProof || feature == Toggle::FireProof ||
-        feature == Toggle::ExplosionProof || feature == Toggle::MeleeProof;
-}
 bool executable(std::uintptr_t rva) noexcept {
     const auto base = game_image_base();
     MEMORY_BASIC_INFORMATION info{};
@@ -173,284 +155,24 @@ bool executable(std::uintptr_t rva) noexcept {
         !(info.Protect & (PAGE_GUARD | PAGE_NOACCESS)) &&
         (info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY));
 }
-template<std::size_t Size>
-bool code_signature_matches(std::uintptr_t rva, const std::array<int, Size>& signature) noexcept {
-    const auto base = game_image_base();
-    if (!base || !executable(rva)) return false;
-    std::array<std::uint8_t, Size> actual{};
-    if (!read(base + rva, actual)) return false;
-    for (std::size_t i = 0; i < Size; ++i) {
-        if (signature[i] >= 0 && actual[i] != static_cast<std::uint8_t>(signature[i])) return false;
-    }
-    return true;
-}
-bool ragdoll_routes_match() noexcept {
-    constexpr std::array<int, 36> entity_resolver{
-        0x80, 0x56, 0x48, 0x83, 0xEC, 0x20, 0xE8, -1, -1, -1, -1,
-        0x48, 0x85, 0xC0, 0x74, 0x1E, 0x48, 0x89, 0xC6, 0x48, 0x8B, 0x00,
-        0xBA, 0xF1, 0xD2, 0x1D, 0x29, 0x48, 0x89, 0xF1, 0xFF, 0x50, 0x08,
-        0x84, 0xC0, 0x74
-    };
-    constexpr std::array<int, 42> component_getter{
-        0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
-        0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D,
-        -1, -1, -1, -1, 0x48, 0x8B, 0x05, -1, -1, -1, -1, 0x83, 0xC1, 0x38,
-        0x0F, 0xB7, 0x04, 0x48
-    };
-    constexpr std::array<int, 42> component_setter{
-        0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xEC, 0x30, 0x8B, 0x81,
-        0xAC, 0x04, 0x00, 0x00, 0x48, 0x89, 0xCE, 0x89, 0xD1, 0x89, 0xD7, 0x83,
-        0xE1, 0x0F, 0x89, 0xC5, 0x83, 0xE0, 0xF0, 0x09, 0xC8, 0xC1, 0xE5, 0x1C,
-        0x89, 0x86, 0xAC, 0x04, 0x00, 0x00
-    };
-    return code_signature_matches(0x007BA630, entity_resolver) &&
-        code_signature_matches(0x050F21C0, component_getter) &&
-        code_signature_matches(0x00EC7D40, component_setter);
-}
 std::uintptr_t resolve(Entity guid) noexcept;
 std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept;
-bool breath_component_resolver_matches() noexcept {
-    constexpr std::uintptr_t resolver_rva = 0x04FDF400;
-    constexpr std::array<std::uint8_t, 34> signature{
-        0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
-        0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D, 0xB1,
-        0xFA, 0xBD, 0x05, 0x48, 0x8B, 0x05, 0xB6, 0xFA, 0xBD, 0x05
-    };
-    const auto base = game_image_base();
-    if (!base || !executable(resolver_rva)) return false;
-    std::array<std::uint8_t, signature.size()> actual{};
-    if (!read(base + resolver_rva, actual)) return false;
-    for (std::size_t i = 0; i < signature.size(); ++i) {
-        if ((i >= 23 && i < 27) || (i >= 30 && i < 34)) continue;
-        if (actual[i] != signature[i]) return false;
-    }
-    return true;
-}
-bool guard_flag_component_resolver_matches() noexcept {
-    constexpr std::uintptr_t resolver_rva = 0x04EF6280;
-    constexpr std::array<std::uint8_t, 42> signature{
-        0x89, 0xC8, 0x25, 0x00, 0x00, 0x3E, 0x00, 0x3D, 0x00, 0x00, 0x06, 0x00,
-        0x75, 0x3A, 0x81, 0xE1, 0xFF, 0xFF, 0x01, 0x00, 0x0F, 0xAF, 0x0D, 0xB1,
-        0xFA, 0xBD, 0x05, 0x48, 0x8B, 0x05, 0xB6, 0xFA, 0xBD, 0x05, 0x83, 0xC1,
-        0x40, 0x0F, 0xB7, 0x04, 0x48, 0x48
-    };
-    const auto base = game_image_base();
-    if (!base || !executable(resolver_rva)) return false;
-    std::array<std::uint8_t, signature.size()> actual{};
-    if (!read(base + resolver_rva, actual)) return false;
-    for (std::size_t i = 0; i < signature.size(); ++i) {
-        if ((i >= 23 && i < 27) || (i >= 30 && i < 34)) continue;
-        if (actual[i] != signature[i]) return false;
-    }
-    return true;
-}
-bool visibility_component_resolver_matches() noexcept {
-    constexpr std::uintptr_t resolver_rva = 0x04FF0CE0;
-    constexpr std::array<std::uint8_t, 24> signature{
-        0xB8, 0x11, 0x05, 0x00, 0x00, 0x48, 0x8D, 0x15,
-        0xC4, 0xE6, 0xBC, 0x05, 0xC4, 0xE2, 0x78, 0xF7,
-        0xC1, 0x4C, 0x69, 0xC0, 0x38, 0x02, 0x00, 0x00
-    };
-    const auto base = game_image_base();
-    if (!base || !executable(resolver_rva)) return false;
-    std::array<std::uint8_t, signature.size()> actual{};
-    if (!read(base + resolver_rva, actual)) return false;
-    for (std::size_t i = 0; i < signature.size(); ++i) {
-        if (i >= 8 && i < 12) continue;
-        if (actual[i] != signature[i]) return false;
-    }
-    return true;
-}
-bool read_visibility_state(Entity guid, std::uint8_t& state) noexcept {
-    const auto entity = resolve(guid);
-    std::uint32_t handle{};
-    if (!entity || !visibility_component_resolver_matches() || !read(entity + 0x9C, handle)) return false;
-    std::uintptr_t address{};
-    __try {
-        address = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(
-            game_image_base() + 0x04FF0CE0)(handle);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    return address && read(address + 0x28, state);
-}
-bool set_visibility(Entity entity, bool visible) noexcept {
-    std::uint8_t before{};
-    if (!read_visibility_state(entity, before)) return false;
-
-    // The second Native argument also controls the neighboring component bit.
-    // Pass its inverse so the worker preserves the currently observed bit.
-    const bool preserve_neighbor = (before & 0x02) == 0;
-    invoke<void>(set_entity_visible, entity, visible, preserve_neighbor);
-
-    std::uint8_t after{};
-    return read_visibility_state(entity, after) && ((after & 0x01) != 0) == visible &&
-        ((after ^ before) & 0x02) == 0;
-}
-constexpr std::array<std::uint32_t, 21> guard_flag_descriptors{
-    0x0002000F, 0x0002000E, 0x00020011, 0x00020012, 0x000200C2, 0x00020010,
-    0x00010006, 0x00010007, 0x0001000A, 0x00010005, 0x0001000C, 0x00010004,
-    0x00010000, 0x00010008, 0x00010009, 0x00010003, 0x00010001, 0x0001000B,
-    0x00020077, 0x00010002, 0x0002036C
-};
-constexpr std::uint32_t guard_flag_write_mask = 0x001FF7FF;
-bool guard_flag_table_matches() noexcept {
-    const auto base = game_image_base();
-    if (!base || !guard_flag_component_resolver_matches()) return false;
-    std::array<std::uint32_t, guard_flag_descriptors.size()> actual{};
-    return read(base + 0x09097100, actual) && actual == guard_flag_descriptors;
-}
-bool read_guard_flags(Ped ped, std::uint32_t& available_mask, std::uint32_t& active_mask) noexcept {
-    const auto base = game_image_base();
-    const auto entity = resolve(ped);
-    if (!base || !entity || !guard_flag_table_matches()) return false;
-
-    std::uintptr_t component64{};
-    for (const auto descriptor : guard_flag_descriptors) {
-        if ((descriptor & 0x10000) == 0) {
-            component64 = component(ped, 0x04EF6280);
-            break;
-        }
-    }
-
-    available_mask = 0;
-    active_mask = 0;
-    for (std::size_t index = 0; index < guard_flag_descriptors.size(); ++index) {
-        const auto descriptor = guard_flag_descriptors[index];
-        const auto bit = 1u << (descriptor & 0x1Fu);
-        std::uintptr_t flags_address{};
-        if (descriptor & 0x10000) {
-            const auto offset = ((descriptor >> 3) & 0x1FFFDFFCu) + 528u;
-            if (entity <= std::numeric_limits<std::uintptr_t>::max() - offset) flags_address = entity + offset;
-        } else if (component64) {
-            const auto offset = ((descriptor >> 3) & 0x1FFF9FFCu) + 16u;
-            if (component64 <= std::numeric_limits<std::uintptr_t>::max() - offset)
-                flags_address = component64 + offset;
-        }
-
-        std::uint32_t word{};
-        if (!read(flags_address, word)) continue;
-        const auto slot = 1u << index;
-        available_mask |= slot;
-        if (word & bit) active_mask |= slot;
-    }
-    return available_mask != 0;
-}
-void restore_no_grab() noexcept {
-    if (!no_grab_state.active) return;
-    if (invoke<bool>(exists, no_grab_state.ped)) {
-        std::uint32_t available_mask{}, active_mask{};
-        if (read_guard_flags(no_grab_state.ped, available_mask, active_mask)) {
-            const auto restore_mask = no_grab_state.applied_mask & available_mask & active_mask;
-            if (restore_mask) {
-                invoke<void>(clear_ped_guard_flags, no_grab_state.ped, restore_mask);
-                std::uint32_t verified_available{}, verified_active{};
-                if (!read_guard_flags(no_grab_state.ped, verified_available, verified_active) ||
-                    (verified_active & restore_mask))
-                    gta6master_log::write("Some anti-grab flags could not be restored.");
-            }
-        } else {
-            gta6master_log::write("Anti-grab flags could not be read for restoration.");
-        }
-    }
-    no_grab_state = {};
-}
-void no_grab_tick(Ped ped) {
-    if (!desired[static_cast<std::size_t>(Toggle::NoGrab)].load()) {
-        restore_no_grab();
-        return;
-    }
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) return;
-    if (no_grab_state.active && !(no_grab_state.ped == ped)) restore_no_grab();
-    if (!no_grab_state.active) {
-        std::uint32_t available_mask{}, active_mask{};
-        if (!read_guard_flags(ped, available_mask, active_mask)) return;
-        no_grab_state.ped = ped;
-        no_grab_state.active = true;
-    }
-
-    const auto now = GetTickCount64();
-    if (no_grab_state.last_update && now - no_grab_state.last_update < 100) return;
-    std::uint32_t available_mask{}, active_mask{};
-    if (!read_guard_flags(ped, available_mask, active_mask)) return;
-    const auto request_mask = available_mask & ~active_mask & guard_flag_write_mask;
-    if (!request_mask) {
-        no_grab_state.last_update = now;
-        if (!no_grab_state.confirmed) {
-            no_grab_state.confirmed = true;
-            game_features::report_status(Text::NoGrabActive);
-        }
-        return;
-    }
-
-    invoke<void>(set_ped_guard_flags, ped, request_mask);
-    no_grab_state.last_update = now;
-    std::uint32_t verified_available{}, verified_active{};
-    if (read_guard_flags(ped, verified_available, verified_active)) {
-        const auto applied = request_mask & verified_available & verified_active;
-        no_grab_state.applied_mask |= applied;
-        const auto unconfirmed = request_mask & ~(verified_available & verified_active);
-        if (!unconfirmed) {
-            no_grab_state.failures = 0;
-            if (!no_grab_state.confirmed) {
-                no_grab_state.confirmed = true;
-                game_features::report_status(Text::NoGrabActive);
-            }
-            return;
-        }
-    }
-
-    ++no_grab_state.failures;
-    if (no_grab_state.failures >= 3) {
-        desired[static_cast<std::size_t>(Toggle::NoGrab)].store(false);
-        restore_no_grab();
-        game_features::report_status(Text::NoGrabUnconfirmed);
-    }
-}
-bool air_timer(Ped ped, float& seconds) noexcept {
-    const auto base = game_image_base();
-    const auto entity = resolve(ped);
-    std::uint32_t handle{};
-    if (!entity || !base || !breath_component_resolver_matches() || !read(entity + 0x9C, handle)) return false;
-    std::uintptr_t component_address{};
-    __try {
-        component_address = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(base + 0x04FDF400)(handle);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
-    if (!component_address || !read(component_address + 0x5F14, seconds)) return false;
-    return std::isfinite(seconds) && seconds >= 0.0f && seconds <= 600.0f;
-}
+void restore_one(Toggle feature);
 void infinite_breath_tick(Ped ped) {
-    if (!desired[static_cast<std::size_t>(Toggle::InfiniteBreath)].load()) {
-        infinite_breath_state = {};
+    constexpr auto index = static_cast<std::size_t>(Toggle::InfiniteBreath);
+    auto& state = applied[index];
+    if (!desired[index].load()) return;
+    if (!ped.IsValid() || !invoke<bool>(exists, ped)) {
+        restore_one(Toggle::InfiniteBreath);
         return;
     }
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) return;
-    if (!(infinite_breath_state.ped == ped)) infinite_breath_state = {ped};
-
+    if (state.active && !(state.entity == ped)) restore_one(Toggle::InfiniteBreath);
     const auto now = GetTickCount64();
-    float seconds{};
-    if (!air_timer(ped, seconds)) return;
-    if (seconds <= 0.25f || (infinite_breath_state.last_submit && now - infinite_breath_state.last_submit < 100)) return;
-
-    invoke<void>(refill_breath, false, 100.0f);
-    infinite_breath_state.last_submit = now;
-    float verified_seconds{};
-    if (air_timer(ped, verified_seconds) && verified_seconds <= 0.05f) {
-        infinite_breath_state.failures = 0;
-        if (!infinite_breath_state.confirmed) {
-            infinite_breath_state.confirmed = true;
-            gta6master_log::write("Infinite breath Native reset the drowning timer and passed readback.");
-            game_features::report_status(Text::InfiniteBreathActive);
-        }
-        return;
-    }
-
-    ++infinite_breath_state.failures;
-    gta6master_log::write("Infinite breath readback did not reset the drowning timer. failures=" +
-        std::to_string(infinite_breath_state.failures));
-    if (infinite_breath_state.failures >= 3) {
-        desired[static_cast<std::size_t>(Toggle::InfiniteBreath)].store(false);
-        infinite_breath_state = {};
-        game_features::report_status(Text::InfiniteBreathUnconfirmed);
-    }
+    if (state.active && now - state.last_apply < 750) return;
+    invoke<void>(set_ped_max_time_underwater, ped, 100000.0f);
+    state.entity = ped;
+    state.active = true;
+    state.last_apply = now;
 }
 // These accessors and offsets were checked against Scarlett workers, not copied from PS5.
 std::uintptr_t resolve(Entity guid) noexcept {
@@ -466,99 +188,6 @@ std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept {
     __try {
         return reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(game_image_base() + getter)(id);
     } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-}
-bool read_ragdoll_state(Entity guid, int& state) noexcept {
-    if (!ragdoll_routes_match()) return false;
-    const auto comp = component(guid, 0x050F21C0);
-    std::uint32_t flags{};
-    if (!read(comp ? comp + 0x4AC : 0, flags)) return false;
-    state = static_cast<int>(flags & 0xF);
-    return true;
-}
-enum class RagdollRestoreResult { Restored, StateChanged, Failed };
-RagdollRestoreResult restore_ragdoll(Entity guid, int state) noexcept {
-    if (!ragdoll_routes_match()) return RagdollRestoreResult::Failed;
-    for (unsigned attempt = 0; attempt < 3; ++attempt) {
-        int current{};
-        if (!read_ragdoll_state(guid, current)) return RagdollRestoreResult::Failed;
-        if (current != 0) return RagdollRestoreResult::StateChanged;
-        const auto comp = component(guid, 0x050F21C0);
-        if (!comp) return RagdollRestoreResult::Failed;
-        __try {
-            reinterpret_cast<void (*)(void*, int)>(game_image_base() + 0x00EC7D40)(
-                reinterpret_cast<void*>(comp), state);
-        } __except(EXCEPTION_EXECUTE_HANDLER) { return RagdollRestoreResult::Failed; }
-        int actual{};
-        if (!read_ragdoll_state(guid, actual)) return RagdollRestoreResult::Failed;
-        if (actual == (state & 0xF)) return RagdollRestoreResult::Restored;
-        if (actual != 0) return RagdollRestoreResult::StateChanged;
-    }
-    return RagdollRestoreResult::Failed;
-}
-std::uintptr_t proof_component(Entity guid) noexcept {
-    const auto entity = resolve(guid);
-    if (!entity || !executable(0x0157B710)) return 0;
-    __try {
-        return reinterpret_cast<std::uintptr_t (*)(void*)>(game_image_base() + 0x0157B710)(
-            reinterpret_cast<void*>(entity));
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
-}
-bool proof_flags(Ped ped, std::uint32_t& flags) noexcept {
-    const auto component = proof_component(ped);
-    return read(component ? component + 0x10 : 0, flags);
-}
-std::uint8_t proof_mask_from_flags(std::uint32_t flags) noexcept {
-    return static_cast<std::uint8_t>(
-        ((flags >> 0) & 1u) | (((flags >> 1) & 1u) << 1) | (((flags >> 6) & 1u) << 2) |
-        (((flags >> 2) & 1u) << 3) | (((flags >> 3) & 1u) << 4) | (((flags >> 8) & 1u) << 5) |
-        (((flags >> 9) & 1u) << 6) | (((flags >> 11) & 1u) << 7));
-}
-std::uint8_t requested_proof_mask() noexcept {
-    std::uint8_t mask{};
-    if (desired[static_cast<std::size_t>(Toggle::BulletProof)].load()) mask |= 1u << 0;
-    if (desired[static_cast<std::size_t>(Toggle::FireProof)].load()) mask |= 1u << 1;
-    if (desired[static_cast<std::size_t>(Toggle::ExplosionProof)].load()) mask |= 1u << 2;
-    if (desired[static_cast<std::size_t>(Toggle::MeleeProof)].load()) mask |= 1u << 4;
-    return mask;
-}
-void release_proofs() noexcept {
-    if (!proof_state.active) return;
-    std::uint32_t flags{};
-    if (invoke<bool>(exists, proof_state.ped) && proof_flags(proof_state.ped, flags)) {
-        const auto current = proof_mask_from_flags(flags);
-        const auto next = static_cast<std::uint8_t>(current &
-            ~(proof_state.last_requested & ~proof_state.initial_mask));
-        if (next != current) {
-            invoke<void>(set_entity_proofs, proof_state.ped, static_cast<std::uint32_t>(next),
-                (flags & 0x400u) != 0);
-        }
-    }
-    proof_state = {};
-}
-void proof_tick(Ped ped) {
-    const auto requested = requested_proof_mask();
-    if (proof_state.active && !(proof_state.ped == ped)) release_proofs();
-    if (!requested && !proof_state.active) return;
-    if (!ped.IsValid() || !invoke<bool>(exists, ped)) {
-        if (proof_state.active) proof_state = {};
-        return;
-    }
-    if (!proof_state.active) {
-        std::uint32_t flags{};
-        if (!proof_flags(ped, flags)) return;
-        proof_state = {ped, proof_mask_from_flags(flags), 0, true};
-    }
-
-    std::uint32_t flags{};
-    if (!proof_flags(ped, flags)) return;
-    const auto current = proof_mask_from_flags(flags);
-    const auto next = static_cast<std::uint8_t>((requested | current) &
-        ~(proof_state.last_requested & ~requested & ~proof_state.initial_mask));
-    if (next != current) {
-        invoke<void>(set_entity_proofs, ped, static_cast<std::uint32_t>(next), (flags & 0x400u) != 0);
-    }
-    proof_state.last_requested = requested;
-    if (!requested) proof_state = {};
 }
 bool vehicle_part(Entity guid, std::uint32_t category, std::uint32_t& part) noexcept {
     const auto entity = resolve(guid);
@@ -635,8 +264,19 @@ void auto_repair_tick(Entity vehicle) {
     float engine_current{}, engine_maximum{};
     const bool engine_read = vehicle_spawn::engine_condition(vehicle, engine_current, engine_maximum);
     const bool engine_damaged = engine_read && engine_current < engine_maximum * 0.999f;
-    if (burst_tyres == 0 && !engine_damaged && auto_repair_last_repair &&
+    // The reference trainer uses a legacy 900-point threshold. Its own repair callback
+    // documents target vehicle health as 0..1, so compare against the target range.
+    const float body_current = invoke<float>(get_vehicle_body_health, vehicle);
+    const bool body_read = std::isfinite(body_current) && body_current >= 0.0f && body_current <= 1.0f;
+    const bool body_damaged = body_read && body_current < 0.999f;
+    const bool damage_detected = burst_tyres != 0 || engine_damaged || body_damaged;
+    if (!damage_detected && !auto_repair_last_repair) return;
+    if (!damage_detected && auto_repair_last_repair &&
         now - auto_repair_last_repair < 10000) return;
+    if (!damage_detected) {
+        auto_repair_last_repair = 0;
+        return;
+    }
 
     invoke<void>(set_vehicle_fixed, vehicle);
     for (std::size_t tyre = 0; tyre < burst.size(); ++tyre)
@@ -649,13 +289,20 @@ void auto_repair_tick(Entity vehicle) {
     float engine_current_after{}, engine_maximum_after{};
     const bool engine_read_after = vehicle_spawn::engine_condition(
         vehicle, engine_current_after, engine_maximum_after);
+    const float body_current_after = invoke<float>(get_vehicle_body_health, vehicle);
+    const bool body_read_after = std::isfinite(body_current_after) &&
+        body_current_after >= 0.0f && body_current_after <= 1.0f;
     gta6master_log::write("Automatic vehicle repair submitted. burst tyres before repair=" +
         std::to_string(burst_tyres) + ", burst tyres after repair readback=" +
         std::to_string(burst_tyres_after) + ", engine read=" + (engine_read ? "yes" : "no") +
         (engine_read ? ", engine condition=" + std::to_string(engine_current) + "/" +
-            std::to_string(engine_maximum) : "") + ", engine after read=" +
+            std::to_string(engine_maximum) : "") + ", body read=" + (body_read ? "yes" : "no") +
+        (body_read ? ", body condition=" + std::to_string(body_current) : "") +
+        ", engine after read=" +
         (engine_read_after ? "yes" : "no") + (engine_read_after ? ", engine condition after=" +
-            std::to_string(engine_current_after) + "/" + std::to_string(engine_maximum_after) : ""));
+            std::to_string(engine_current_after) + "/" + std::to_string(engine_maximum_after) : "") +
+        ", body after read=" + (body_read_after ? "yes" : "no") +
+        (body_read_after ? ", body condition after=" + std::to_string(body_current_after) : ""));
 }
 void vehicle_speed_tick(Entity vehicle) {
     const auto window = menu_window.load(std::memory_order_acquire);
@@ -810,29 +457,29 @@ void restore_one(Toggle feature) {
     if (!state.active) return;
     if (invoke<bool>(exists, state.entity)) {
         switch (feature) {
-        case Toggle::Invisible:
-            if (!set_visibility(state.entity, state.flag))
-                gta6master_log::write("Entity visibility restoration could not be confirmed.");
-            break;
-        case Toggle::NoRagdoll: {
-            const auto result = restore_ragdoll(state.entity, state.state);
-            if (result == RagdollRestoreResult::StateChanged)
-                gta6master_log::write("Ragdoll state changed while NoRagdoll was active. Preserving the game's current state.");
-            else if (result == RagdollRestoreResult::Failed)
-                gta6master_log::write("Could not restore ragdoll state after readback retries.");
-            break;
-        }
+        case Toggle::Invisible: invoke<void>(set_entity_visible, state.entity, true); break;
+        case Toggle::VehicleInvisible: invoke<void>(set_entity_visible, state.entity, true); break;
+        case Toggle::EntityGravity: invoke<void>(set_entity_has_gravity, state.entity, true); break;
+        case Toggle::NoRagdoll: invoke<void>(ragdoll, state.entity, true); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, state.entity, state.flag); break;
         case Toggle::VehicleInvincible:
-            invoke<void>(set_entity_invincible, state.entity, state.flag);
-            vehicle_invincibility_last_check = 0;
+            invoke<void>(set_entity_invincible, state.entity, false);
+            invoke<void>(set_vehicle_strong, state.entity, false);
+            invoke<void>(set_vehicle_tyres_can_burst, state.entity, true);
+            invoke<void>(set_vehicle_can_be_visibly_damaged, state.entity, true);
+            vehicle_invincibility_last_apply = 0;
             break;
         case Toggle::Noclip:
             invoke<void>(velocity, state.entity, Vector3{});
-            invoke<void>(collision, state.entity, state.flag, true);
+            invoke<void>(collision, state.entity, state.flag, false, false);
             invoke<void>(freeze, state.entity, state.state != 0);
             last_noclip = 0;
             break;
+        case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, state.entity, true); break;
+        case Toggle::FreezePosition: invoke<void>(freeze, state.entity, false); break;
+        case Toggle::NoCollision: invoke<void>(collision, state.entity, true, false, false); break;
+        case Toggle::OnlyPlayerDamage: invoke<void>(only_player_damage, state.entity, false); break;
+        case Toggle::InfiniteBreath: invoke<void>(set_ped_max_time_underwater, state.entity, -1.0f); break;
         default: break;
         }
     }
@@ -841,15 +488,17 @@ void restore_one(Toggle feature) {
 bool capture(Toggle feature, Entity entity, Applied& state) {
     state.entity = entity;
     switch (feature) {
-    case Toggle::Invisible: {
-        std::uint8_t visibility{};
-        if (!read_visibility_state(entity, visibility)) return false;
-        state.flag = (visibility & 0x01) != 0;
+    case Toggle::Invisible:
+    case Toggle::VehicleInvisible:
+    case Toggle::EntityGravity:
+    case Toggle::NoRagdoll:
+    case Toggle::NoDamage:
+    case Toggle::FreezePosition:
+    case Toggle::NoCollision:
+    case Toggle::OnlyPlayerDamage:
         break;
-    }
-    case Toggle::NoRagdoll: {
-        return read_ragdoll_state(entity, state.state);
-    }
+    case Toggle::AutoHeal:
+        break;
     case Toggle::BulletproofTyres: {
         const auto comp = component(entity, 0x0515D910);
         std::uint32_t flags{};
@@ -857,9 +506,7 @@ bool capture(Toggle feature, Entity entity, Applied& state) {
         state.flag = !(flags & 0x20); // can burst
         break;
     }
-    case Toggle::VehicleInvincible:
-        state.flag = !invoke<bool>(get_entity_can_be_damaged, entity);
-        break;
+    case Toggle::VehicleInvincible: break;
     case Toggle::AutoRepair:
         break;
     case Toggle::Noclip: {
@@ -904,6 +551,28 @@ void release_ped_spawn_model() noexcept {
         invoke<void>(model_release, static_cast<std::uint64_t>(ped_spawn_work.model));
     ped_spawn_work = {};
     ped_spawn_pending_state.store(false, std::memory_order_release);
+}
+Text begin_ped_spawn(std::uint64_t model, Ped ped) {
+    if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
+        return Text::PedSpawnBusy;
+    spawned_peds.erase(std::remove_if(spawned_peds.begin(), spawned_peds.end(),
+        [](Ped spawned) { return !invoke<bool>(exists, spawned); }), spawned_peds.end());
+    spawned_ped_count_state.store(spawned_peds.size(), std::memory_order_release);
+    if (spawned_peds.size() >= max_spawned_peds) return Text::PedSpawnLimitReached;
+    if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
+    if (!model || !invoke<bool>(model_is_ped, model)) return Text::PedSpawnInvalidModel;
+    const auto position = invoke<Vector3>(coordinates, ped, true);
+    const auto angle = invoke<float>(heading_get, ped);
+    if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
+    const float radians = angle * 0.01745329251994329577f;
+    ped_spawn_work = {ped, model,
+        {position.x - std::sin(radians) * 2.5f,
+         position.y + std::cos(radians) * 2.5f, position.z},
+        angle, GetTickCount64(), 0, true};
+    ped_spawn_pending_state.store(true, std::memory_order_release);
+    invoke<void>(model_request, model);
+    gta6master_log::write("Requested Ped model key=" + std::to_string(model));
+    return Text::PedSpawnLoading;
 }
 void remove_tracked_peds() noexcept {
     std::vector<Ped> remaining;
@@ -1000,7 +669,7 @@ void noclip_tick(Entity entity) {
     const float elapsed = last_noclip ? std::min((now - last_noclip) / 1000.0f, 0.05f) : 0.0f;
     last_noclip = now;
     invoke<void>(freeze, entity, true);
-    invoke<void>(collision, entity, false, true);
+    invoke<void>(collision, entity, false, false, false);
     invoke<void>(velocity, entity, Vector3{});
     const auto window = GetForegroundWindow();
     DWORD pid{};
@@ -1027,22 +696,23 @@ void noclip_tick(Entity entity) {
 bool available(Toggle feature) noexcept {
     if (!handlers({player, exists})) return false;
     switch (feature) {
-    case Toggle::NoRagdoll: return handlers({ragdoll}) && ragdoll_routes_match();
-    case Toggle::Invisible: return handlers({set_entity_visible}) && visibility_component_resolver_matches();
-    case Toggle::InfiniteBreath: return handlers({refill_breath, exists}) &&
-        executable(0x007BA630) && breath_component_resolver_matches();
-    case Toggle::NoGrab: return handlers({set_ped_guard_flags, clear_ped_guard_flags, exists}) &&
-        executable(0x007BA630) && guard_flag_table_matches();
+    case Toggle::NoRagdoll: return handlers({ragdoll});
+    case Toggle::Invisible: return handlers({set_entity_visible});
+    case Toggle::VehicleInvisible: return handlers({current_vehicle, set_entity_visible});
+    case Toggle::EntityGravity: return handlers({set_entity_has_gravity});
+    case Toggle::AutoHeal: return handlers({get_entity_health, get_entity_max_health, set_entity_health});
+    case Toggle::NoDamage: return handlers({set_entity_can_be_damaged});
+    case Toggle::FreezePosition: return handlers({freeze});
+    case Toggle::NoCollision: return handlers({collision});
+    case Toggle::OnlyPlayerDamage: return handlers({only_player_damage});
+    case Toggle::InfiniteBreath: return handlers({set_ped_max_time_underwater});
     case Toggle::BulletproofTyres: return handlers({current_vehicle, tyres}) && executable(0x0515D910);
-    case Toggle::BulletProof:
-    case Toggle::FireProof:
-    case Toggle::ExplosionProof:
-    case Toggle::MeleeProof:
-        return handlers({set_entity_proofs, exists}) && executable(0x007BA630) && executable(0x0157B710);
     case Toggle::VehicleInvincible:
-        return handlers({current_vehicle, set_entity_invincible, get_entity_can_be_damaged});
+        return handlers({current_vehicle, set_entity_invincible, set_vehicle_strong,
+            set_vehicle_tyres_can_burst, set_vehicle_can_be_visibly_damaged});
     case Toggle::AutoRepair:
-        return handlers({current_vehicle, set_vehicle_fixed, tracker_burst_check, tracker_tyre_fix});
+        return handlers({current_vehicle, set_vehicle_fixed, get_vehicle_body_health,
+            tracker_burst_check, tracker_tyre_fix});
     case Toggle::Noclip: return handlers({current_vehicle, freeze, is_frozen, collision, collision_disabled,
         velocity, coordinates, move, heading_get, camera_rotation});
     case Toggle::Nitro: return handlers({current_vehicle, mod_add, mod_remove, nitro_fill}) &&
@@ -1059,8 +729,6 @@ bool set_enabled(Toggle feature, bool value) {
     auto action = [feature, value] {
         const auto index = static_cast<std::size_t>(feature);
         desired[index].store(value);
-        if (feature == Toggle::InfiniteBreath && !value) infinite_breath_state = {};
-        if (feature == Toggle::NoGrab && !value) restore_no_grab();
         if (!value) restore_one(feature);
         tick();
         if (feature == Toggle::Nitro) return value ? (!desired[index].load() ? Text::NitroFailed :
@@ -1068,11 +736,7 @@ bool set_enabled(Toggle feature, bool value) {
         if (feature == Toggle::Noclip && value)
             return applied[index].active ? Text::NoclipEnabled : Text::NoclipWaiting;
         if (feature == Toggle::InfiniteBreath && value)
-            return infinite_breath_state.confirmed ? Text::InfiniteBreathActive : Text::InfiniteBreathWaiting;
-        if (feature == Toggle::NoGrab && value)
-            return no_grab_state.confirmed ? Text::NoGrabActive : Text::NoGrabWaiting;
-        if (proof_toggle(feature) && value)
-            return proof_state.active ? Text::ModifiersApplied : Text::ModifierWaiting;
+            return applied[index].active ? Text::ModifiersApplied : Text::ModifierWaiting;
         return !value || applied[index].active ? Text::ModifiersApplied :
             ((feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible) ?
                 Text::VehicleRequired : Text::ModifierWaiting);
@@ -1145,27 +809,22 @@ bool spawn_ped(std::string_view model_key_hex) {
     }
     if (!ped_spawn_available() || ped_spawn_pending()) return false;
     return game_features::queue_action(Text::ActionQueued, [model] {
-        if (ped_spawn_pending_state.load(std::memory_order_acquire) || ped_spawn_work.active)
-            return Text::PedSpawnBusy;
-        spawned_peds.erase(std::remove_if(spawned_peds.begin(), spawned_peds.end(),
-            [](Ped ped) { return !invoke<bool>(exists, ped); }), spawned_peds.end());
-        spawned_ped_count_state.store(spawned_peds.size(), std::memory_order_release);
-        if (spawned_peds.size() >= max_spawned_peds) return Text::PedSpawnLimitReached;
+        const auto ped = invoke<Ped>(player, 0);
+        return begin_ped_spawn(model, ped);
+    });
+}
+bool spawn_player_clone_available() noexcept {
+    return ped_spawn_available() && handlers({model_get});
+}
+bool spawn_player_clone() {
+    if (!spawn_player_clone_available() || ped_spawn_pending()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
         const auto ped = invoke<Ped>(player, 0);
         if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
-        if (!invoke<bool>(model_is_ped, model)) return Text::PedSpawnInvalidModel;
-        const auto position = invoke<Vector3>(coordinates, ped, true);
-        const auto angle = invoke<float>(heading_get, ped);
-        if (!finite(position) || !std::isfinite(angle)) return Text::ActionFailed;
-        const float radians = angle * 0.01745329251994329577f;
-        ped_spawn_work = {ped, model,
-            {position.x - std::sin(radians) * 2.5f,
-             position.y + std::cos(radians) * 2.5f, position.z},
-            angle, GetTickCount64(), 0, true};
-        ped_spawn_pending_state.store(true, std::memory_order_release);
-        invoke<void>(model_request, model);
-        gta6master_log::write("Requested Ped model key=" + std::to_string(model));
-        return Text::PedSpawnLoading;
+        // The reference trainer reads this model key as a raw 64-bit Native result.
+        // The SDK convenience wrapper returns only the low 32-bit Hash.
+        const auto model = invoke<std::uint64_t>(model_get, ped);
+        return begin_ped_spawn(model, ped);
     });
 }
 bool delete_spawned_peds() {
@@ -1211,7 +870,6 @@ void tick() {
 
     bool needed = false;
     for (std::size_t i = 0; i < count; ++i) needed |= desired[i].load() || applied[i].active;
-    needed |= proof_state.active;
     needed |= nitro.phase != Nitro::Phase::Idle;
     needed |= tracker_is_pending.load(std::memory_order_acquire);
     if (!needed) return;
@@ -1221,13 +879,11 @@ void tick() {
     auto_repair_tick(vehicle);
     nitro_tick(vehicle);
     infinite_breath_tick(ped);
-    no_grab_tick(ped);
-    proof_tick(ped);
     for (std::size_t i = 0; i < count; ++i) {
         const auto feature = static_cast<Toggle>(i);
-        if (feature == Toggle::Nitro || feature == Toggle::InfiniteBreath || feature == Toggle::NoGrab ||
-            proof_toggle(feature)) continue;
-        const auto target = (feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible) ? vehicle :
+        if (feature == Toggle::Nitro || feature == Toggle::InfiniteBreath) continue;
+        const auto target = (feature == Toggle::BulletproofTyres || feature == Toggle::VehicleInvincible ||
+            feature == Toggle::VehicleInvisible) ? vehicle :
             (feature == Toggle::Noclip && vehicle.IsValid() ? vehicle : ped);
         auto& state = applied[i];
         if (!desired[i].load() || !(state.entity == target)) restore_one(feature);
@@ -1236,39 +892,37 @@ void tick() {
             if (!capture(feature, target, state)) continue;
             if (feature == Toggle::Noclip) game_features::report_status(Text::NoclipEnabled);
         }
+        if (feature != Toggle::Noclip && feature != Toggle::Nitro &&
+            feature != Toggle::InfiniteBreath) {
+            const auto now = GetTickCount64();
+            if (state.last_apply && now - state.last_apply < 750) continue;
+            state.last_apply = now;
+        }
         switch (feature) {
-        case Toggle::NoRagdoll: {
-            invoke<void>(ragdoll, target, false);
-            int actual{};
-            if (read_ragdoll_state(target, actual) && actual == 0) {
-                state.failures = 0;
-            } else {
-                ++state.failures;
-                gta6master_log::write("No-ragdoll state readback did not confirm zero. failures=" +
-                    std::to_string(state.failures));
-                if (state.failures >= 3) {
-                    desired[i].store(false);
-                    const auto restore = restore_ragdoll(state.entity, state.state);
-                    if (restore == RagdollRestoreResult::Failed)
-                        gta6master_log::write("No-ragdoll original state could not be restored after failed readback.");
-                    else if (restore == RagdollRestoreResult::StateChanged)
-                        gta6master_log::write("No-ragdoll failure cleanup preserved the game's changed ragdoll state.");
-                    state = {};
-                    game_features::report_status(Text::RagdollUnconfirmed);
-                }
-            }
+        case Toggle::NoRagdoll: invoke<void>(ragdoll, target, false); break;
+        case Toggle::Invisible: invoke<void>(set_entity_visible, target, false); break;
+        case Toggle::VehicleInvisible: invoke<void>(set_entity_visible, target, false); break;
+        case Toggle::EntityGravity: invoke<void>(set_entity_has_gravity, target, false); break;
+        case Toggle::AutoHeal: {
+            const auto current = invoke<std::int32_t>(get_entity_health, target);
+            const auto maximum = invoke<std::int32_t>(get_entity_max_health, target, false);
+            if (maximum > 0 && current < maximum)
+                invoke<void>(set_entity_health, target, maximum, native_invoker::Entity{}, false, false);
             break;
         }
-        case Toggle::Invisible:
-            (void)set_visibility(target, false);
-            break;
+        case Toggle::NoDamage: invoke<void>(set_entity_can_be_damaged, target, false); break;
+        case Toggle::FreezePosition: invoke<void>(freeze, target, true); break;
+        case Toggle::NoCollision: invoke<void>(collision, target, false, false, false); break;
+        case Toggle::OnlyPlayerDamage: invoke<void>(only_player_damage, target, true); break;
         case Toggle::BulletproofTyres: invoke<void>(tyres, target, false); break;
         case Toggle::VehicleInvincible: {
             const auto now = GetTickCount64();
-            if (!vehicle_invincibility_last_check || now - vehicle_invincibility_last_check >= 1000) {
-                if (invoke<bool>(get_entity_can_be_damaged, target))
-                    invoke<void>(set_entity_invincible, target, true);
-                vehicle_invincibility_last_check = now;
+            if (!vehicle_invincibility_last_apply || now - vehicle_invincibility_last_apply >= 750) {
+                invoke<void>(set_entity_invincible, target, true);
+                invoke<void>(set_vehicle_strong, target, true);
+                invoke<void>(set_vehicle_tyres_can_burst, target, false);
+                invoke<void>(set_vehicle_can_be_visibly_damaged, target, false);
+                vehicle_invincibility_last_apply = now;
             }
             break;
         }
@@ -1287,9 +941,6 @@ void restore() {
         desired[i].store(false);
         restore_one(static_cast<Toggle>(i));
     }
-    infinite_breath_state = {};
-    restore_no_grab();
-    release_proofs();
     stopping = true;
 }
 bool teleport_available() noexcept {

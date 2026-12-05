@@ -9,9 +9,9 @@
 namespace trainer_features {
 
 enum class Toggle {
-    NoRagdoll, Invisible, InfiniteBreath, NoGrab, BulletproofTyres,
-    BulletProof, FireProof, ExplosionProof, MeleeProof,
-    VehicleInvincible, AutoRepair, Noclip, Nitro, Count
+    NoRagdoll, Invisible, AutoHeal, NoDamage, FreezePosition, NoCollision, OnlyPlayerDamage,
+    InfiniteBreath, BulletproofTyres,
+    VehicleInvincible, AutoRepair, Noclip, Nitro, VehicleInvisible, EntityGravity, Count
 };
 struct alignas(16) Vector3 { float x{}, y{}, z{}, reserved{}; };
 struct VehicleEngineCondition { float current{}, maximum{}; };
@@ -26,6 +26,8 @@ bool tracker_pending() noexcept;
 bool remove_vehicle_tracker();
 bool ped_spawn_available() noexcept;
 bool spawn_ped(std::string_view model_key_hex);
+bool spawn_player_clone_available() noexcept;
+bool spawn_player_clone();
 bool ped_spawn_pending() noexcept;
 std::size_t spawned_ped_count() noexcept;
 bool delete_spawned_peds();

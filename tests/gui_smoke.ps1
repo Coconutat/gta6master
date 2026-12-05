@@ -99,6 +99,9 @@ public static class LoaderGuiSmoke {
             CloseHandle(process);
         }
     }
+    public static int SelectedRow(IntPtr list) {
+        return SendMessage(list,0x100c,new IntPtr(-1),new IntPtr(0x0002)).ToInt32();
+    }
 }
 '@
 
@@ -138,8 +141,9 @@ try {
 
     $list = [LoaderGuiSmoke]::GetDlgItem($guiWindow,100)
     Wait-Until {
-        [LoaderGuiSmoke]::SendMessage($list,0x1004,[IntPtr]::Zero,[IntPtr]::Zero).ToInt32() -ge 1
-    } 'The GUI loader did not list any VIctory window.'
+        $selected = [LoaderGuiSmoke]::SelectedRow($list)
+        $selected -ge 0 -and [LoaderGuiSmoke]::GetItemText($list,$selected,2).Contains('Americas')
+    } 'The GUI loader did not automatically select a window with Americas in its title.'
     $hostRow = -1
     $selectionClock = [Diagnostics.Stopwatch]::StartNew()
     while($hostRow -lt 0 -and $selectionClock.Elapsed.TotalSeconds -lt 8) {

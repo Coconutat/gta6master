@@ -8,6 +8,7 @@
 #include <Windows.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <mutex>
@@ -26,6 +27,23 @@ constexpr std::uint64_t kSetMillisecondsPerGameMinute = 0xB7253097FB1124C7;
 constexpr std::uint64_t kSetTimeScale = 0xAF7AB7A9697D509F;
 constexpr std::uint64_t kGetWeather = 0xCBD0EB0DF539864D;
 constexpr std::uint64_t kSetWeather = 0x5E2192A205C1C357;
+constexpr std::uint64_t kSetWeatherType = 0x01F6A4A5A6E8B0E5;
+constexpr std::uint64_t kSetRandomWeatherType = 0x1354C38D91A58041;
+constexpr std::uint64_t kSetWindDirection = 0xA0A82DD5D52BBF6E;
+constexpr std::uint64_t kClearOverrideWeather = 0x9001C33C7F5C670E;
+constexpr std::uint64_t kClearWeatherTypePersist = 0xECE1B51627A201A3;
+constexpr std::uint64_t kSetGravityLevel = 0x469B4D7149A5CD26;
+constexpr std::uint64_t kSetGamePaused = 0xD74E21B50513F772;
+constexpr std::uint64_t kDisableFarArtificialLights = 0x953D811632D7B1D0;
+constexpr std::uint64_t kSetCreateRandomCops = 0xFDB2AC92EFD1974D;
+constexpr std::uint64_t kSetRandomTrains = 0x817D5675EEA93911;
+constexpr std::uint64_t kSetRandomBoats = 0xB1C924780BB2BB92;
+constexpr std::uint64_t kSetVehicleDensity = 0x03D84ECC9F9C8B14;
+constexpr std::uint64_t kSetRandomVehicleDensity = 0x6F1E15F3E06E2BBB;
+constexpr std::uint64_t kSetParkedVehicleDensity = 0xC729E2B501205689;
+constexpr std::uint64_t kSetPedDensity = 0x20E10293D13ADD21;
+constexpr std::uint64_t kSetScenarioPedDensity = 0x5E3FC76785AA9EBC;
+constexpr std::uint64_t kSetAmbientPedDensity = 0x1DF591DA54F2AAC0;
 
 // Globals read by the verified Scarlett clock/weather workers.
 constexpr std::uintptr_t kTimeScaleRequestRva = 0x06DD88F4;
@@ -50,16 +68,89 @@ unsigned int g_time_scale_failures{};
 std::optional<std::int32_t> g_original_clock_interval;
 std::optional<std::int32_t> g_applied_clock_interval;
 std::optional<WeatherState> g_original_weather;
+std::atomic<bool> g_weather_hold_enabled{};
+std::atomic<std::uint32_t> g_weather_hold_hash{};
+std::atomic<ULONGLONG> g_weather_hold_next_apply{};
 std::atomic<bool> g_clock_hold_enabled{};
 std::atomic<bool> g_clock_hold_requested{};
 std::atomic<int> g_clock_hold_hour{};
 std::atomic<int> g_clock_hold_minute{};
 ULONGLONG g_clock_hold_next_check{};
 unsigned int g_clock_hold_failures{};
+std::atomic<bool> g_clock_sync_enabled{};
+std::atomic<ULONGLONG> g_clock_sync_next_apply{};
 std::mutex g_state_mutex;
 std::optional<WorldState> g_state;
 ULONGLONG g_updated_at{};
 std::atomic<bool> g_refresh_pending{};
+std::atomic<bool> g_game_paused{};
+std::atomic<bool> g_far_lights_disabled{};
+constexpr std::size_t kRandomWorldFeatureCount = 3;
+std::array<std::atomic<bool>, kRandomWorldFeatureCount> g_random_world_enabled{};
+std::array<ULONGLONG, kRandomWorldFeatureCount> g_random_world_last_apply{};
+constexpr std::size_t kWorldDensityCount = 3;
+std::array<std::atomic<bool>, kWorldDensityCount> g_world_density_enabled{};
+std::array<std::atomic<float>, kWorldDensityCount> g_world_density_multiplier{{1.0f, 1.0f, 1.0f}};
+
+bool density_handlers(WorldDensity density) noexcept {
+    if (!native_invoker::ready()) return false;
+    switch (density) {
+    case WorldDensity::Traffic:
+        return native_invoker::find_handler(kSetVehicleDensity) &&
+            native_invoker::find_handler(kSetRandomVehicleDensity) &&
+            native_invoker::find_handler(kSetParkedVehicleDensity);
+    case WorldDensity::Pedestrians:
+        return native_invoker::find_handler(kSetPedDensity) &&
+            native_invoker::find_handler(kSetScenarioPedDensity);
+    case WorldDensity::AmbientPedestrians:
+        return native_invoker::find_handler(kSetAmbientPedDensity) != nullptr;
+    }
+    return false;
+}
+
+void tick_world_densities() noexcept {
+    for (std::size_t index = 0; index < kWorldDensityCount; ++index) {
+        if (!g_world_density_enabled[index].load(std::memory_order_acquire)) continue;
+        const auto density = static_cast<WorldDensity>(index);
+        if (!density_handlers(density)) continue;
+        const auto multiplier = g_world_density_multiplier[index].load(std::memory_order_acquire);
+        switch (density) {
+        case WorldDensity::Traffic:
+            native_invoker::invoke<void>(kSetVehicleDensity, multiplier);
+            native_invoker::invoke<void>(kSetRandomVehicleDensity, multiplier);
+            native_invoker::invoke<void>(kSetParkedVehicleDensity, multiplier);
+            break;
+        case WorldDensity::Pedestrians:
+            native_invoker::invoke<void>(kSetPedDensity, multiplier);
+            native_invoker::invoke<void>(kSetScenarioPedDensity, multiplier);
+            break;
+        case WorldDensity::AmbientPedestrians:
+            native_invoker::invoke<void>(kSetAmbientPedDensity, multiplier);
+            break;
+        }
+    }
+}
+
+std::uint64_t random_world_hash(RandomWorldFeature feature) noexcept {
+    switch (feature) {
+    case RandomWorldFeature::Police: return kSetCreateRandomCops;
+    case RandomWorldFeature::Trains: return kSetRandomTrains;
+    case RandomWorldFeature::Boats: return kSetRandomBoats;
+    }
+    return 0;
+}
+
+void tick_random_world_features() noexcept {
+    if (!native_invoker::ready()) return;
+    const auto now = GetTickCount64();
+    for (std::size_t i = 0; i < kRandomWorldFeatureCount; ++i) {
+        if (!g_random_world_enabled[i].load(std::memory_order_acquire)) continue;
+        if (g_random_world_last_apply[i] && now - g_random_world_last_apply[i] < 750) continue;
+        const auto hash = random_world_hash(static_cast<RandomWorldFeature>(i));
+        if (native_invoker::find_handler(hash)) native_invoker::invoke<void>(hash, false);
+        g_random_world_last_apply[i] = now;
+    }
+}
 
 template<typename T>
 bool read_value(std::uintptr_t address, T& value) {
@@ -221,6 +312,25 @@ bool clock_hold_enabled() noexcept {
     return g_clock_hold_requested.load(std::memory_order_acquire);
 }
 
+bool clock_sync_available() noexcept {
+    return clock_available();
+}
+
+bool clock_sync_enabled() noexcept {
+    return g_clock_sync_enabled.load(std::memory_order_acquire);
+}
+
+bool set_clock_sync_enabled(bool enabled) noexcept {
+    if (enabled && !clock_sync_available()) return false;
+    if (enabled) {
+        g_clock_hold_enabled.store(false, std::memory_order_release);
+        g_clock_hold_requested.store(false, std::memory_order_release);
+    }
+    g_clock_sync_enabled.store(enabled, std::memory_order_release);
+    if (!enabled) g_clock_sync_next_apply.store(0, std::memory_order_release);
+    return true;
+}
+
 bool clock_pause_available() noexcept {
     return native_invoker::ready() && native_invoker::find_handler(kPauseClock) &&
         native_invoker::find_handler(kIsClockPaused);
@@ -275,7 +385,7 @@ std::optional<WorldState> state() {
 bool set_clock(int hour, int minute) {
     if (!clock_available() || hour < 0 || hour > 23 || minute < 0 || minute > 59) return false;
     return game_features::queue_action(Text::ActionQueued, [hour, minute] {
-        native_invoker::invoke<void>(kSetClock, hour, minute, 0, true);
+        native_invoker::invoke<void>(kSetClock, hour, minute, 0, false);
         const auto actual_hour = native_invoker::invoke<int>(kGetHours);
         const auto actual_minute = native_invoker::invoke<int>(kGetMinutes);
         if (actual_hour != hour || actual_minute != minute) return Text::ActionFailed;
@@ -289,6 +399,7 @@ bool set_clock(int hour, int minute) {
 
 bool set_clock_hold(bool enabled, int hour, int minute) {
     if (!clock_available() || (enabled && (hour < 0 || hour > 23 || minute < 0 || minute > 59))) return false;
+    if (enabled) set_clock_sync_enabled(false);
     g_clock_hold_requested.store(enabled, std::memory_order_release);
     const bool queued = game_features::queue_action(Text::ActionQueued, [enabled, hour, minute] {
         if (!enabled) {
@@ -297,7 +408,7 @@ bool set_clock_hold(bool enabled, int hour, int minute) {
             return Text::ClockHoldDisabled;
         }
 
-        native_invoker::invoke<void>(kSetClock, hour, minute, 0, true);
+        native_invoker::invoke<void>(kSetClock, hour, minute, 0, false);
         const auto actual_hour = native_invoker::invoke<int>(kGetHours);
         const auto actual_minute = native_invoker::invoke<int>(kGetMinutes);
         if (actual_hour != hour || actual_minute != minute) {
@@ -312,7 +423,7 @@ bool set_clock_hold(bool enabled, int hour, int minute) {
         g_clock_hold_hour.store(hour, std::memory_order_release);
         g_clock_hold_minute.store(minute, std::memory_order_release);
         g_clock_hold_failures = 0;
-        g_clock_hold_next_check = GetTickCount64() + 250;
+        g_clock_hold_next_check = GetTickCount64() + 750;
         g_clock_hold_enabled.store(true, std::memory_order_release);
         gta6master_log::write("Clock hold enabled at " + std::to_string(hour) + ":" + std::to_string(minute) + ".");
         return Text::ClockHoldEnabled;
@@ -358,6 +469,34 @@ bool set_clock_paused(bool paused) {
 
 void tick() {
     tick_time_scale();
+    tick_random_world_features();
+    tick_world_densities();
+    const auto now = GetTickCount64();
+    if (g_weather_hold_enabled.load(std::memory_order_acquire) &&
+        now >= g_weather_hold_next_apply.load(std::memory_order_acquire)) {
+        const auto hash = g_weather_hold_hash.load(std::memory_order_acquire);
+        if (hash && native_invoker::find_handler(kSetWeatherType)) {
+            native_invoker::invoke<void>(kSetWeatherType, hash, true, true, false, 0.0f, false, true);
+            g_weather_hold_next_apply.store(now + 750, std::memory_order_release);
+        } else {
+            set_weather_hold_enabled(false, 0);
+            gta6master_log::write("Weather hold stopped because its selected type or Native handler is unavailable.");
+        }
+    }
+    const auto next_sync = g_clock_sync_next_apply.load(std::memory_order_acquire);
+    if (g_clock_sync_enabled.load(std::memory_order_acquire) && now >= next_sync) {
+        g_clock_sync_next_apply.store(now + 750, std::memory_order_release);
+        SYSTEMTIME local_time{};
+        GetLocalTime(&local_time);
+        if (clock_available()) {
+            native_invoker::invoke<void>(kSetClock, static_cast<std::int32_t>(local_time.wHour),
+                static_cast<std::int32_t>(local_time.wMinute), static_cast<std::int32_t>(local_time.wSecond), false);
+        } else {
+            g_clock_sync_enabled.store(false, std::memory_order_release);
+            g_clock_sync_next_apply.store(0, std::memory_order_release);
+            gta6master_log::write("Clock synchronization stopped because a required clock Native handler became unavailable.");
+        }
+    }
     if (!g_clock_hold_enabled.load(std::memory_order_acquire)) return;
     if (!clock_available()) {
         g_clock_hold_enabled.store(false, std::memory_order_release);
@@ -365,9 +504,8 @@ void tick() {
         gta6master_log::write("Clock hold stopped because a required clock Native handler became unavailable.");
         return;
     }
-    const auto now = GetTickCount64();
     if (now < g_clock_hold_next_check) return;
-    g_clock_hold_next_check = now + 250;
+    g_clock_hold_next_check = now + 750;
 
     const auto hour = g_clock_hold_hour.load(std::memory_order_acquire);
     const auto minute = g_clock_hold_minute.load(std::memory_order_acquire);
@@ -386,7 +524,7 @@ void tick() {
         return;
     }
 
-    native_invoker::invoke<void>(kSetClock, hour, minute, 0, true);
+    native_invoker::invoke<void>(kSetClock, hour, minute, 0, false);
     const auto confirmed_hour = native_invoker::invoke<int>(kGetHours);
     const auto confirmed_minute = native_invoker::invoke<int>(kGetMinutes);
     if (confirmed_hour == hour && confirmed_minute == minute) {
@@ -511,6 +649,7 @@ bool set_weather(std::uint32_t hash) {
 
 bool restore_weather() {
     if (!weather_available()) return false;
+    set_weather_hold_enabled(false, 0);
     return game_features::queue_action(Text::ActionQueued, [] {
         if (g_original_weather) {
             const auto& original = *g_original_weather;
@@ -518,6 +657,83 @@ bool restore_weather() {
         }
         g_original_weather.reset();
         return Text::ModifiersRestored;
+    });
+}
+
+bool weather_hold_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kSetWeatherType);
+}
+
+bool weather_hold_enabled() noexcept {
+    return g_weather_hold_enabled.load(std::memory_order_acquire);
+}
+
+bool set_weather_hold_enabled(bool enabled, std::uint32_t hash) noexcept {
+    if (enabled && (!hash || !weather_hold_available())) return false;
+    g_weather_hold_hash.store(enabled ? hash : 0, std::memory_order_release);
+    g_weather_hold_next_apply.store(0, std::memory_order_release);
+    g_weather_hold_enabled.store(enabled, std::memory_order_release);
+    return true;
+}
+
+bool wind_direction_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kSetWindDirection);
+}
+
+bool set_wind_direction(float direction) {
+    if (!wind_direction_available() || !std::isfinite(direction) || direction < 0.0f || direction > 6.28f)
+        return false;
+    return game_features::queue_action(Text::ActionQueued, [direction] {
+        native_invoker::invoke<void>(kSetWindDirection, direction);
+        return Text::ActionSent;
+    });
+}
+
+bool random_weather_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kSetRandomWeatherType);
+}
+
+bool set_random_weather() {
+    if (!random_weather_available()) return false;
+    set_weather_hold_enabled(false, 0);
+    return game_features::queue_action(Text::ActionQueued, [] {
+        if (!g_original_weather && weather_available()) {
+            WeatherState original;
+            native_invoker::invoke<void>(kGetWeather, &original.previous, &original.next, &original.blend);
+            if (std::isfinite(original.blend) &&
+                read_value(native_invoker::game_image_base() + kWeatherFrozenRva, original.frozen))
+                g_original_weather = original;
+        }
+        native_invoker::invoke<void>(kSetRandomWeatherType, false, false);
+        return Text::ActionSent;
+    });
+}
+
+bool clear_weather_override_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kClearOverrideWeather) &&
+        native_invoker::find_handler(kClearWeatherTypePersist);
+}
+
+bool clear_weather_override() {
+    if (!clear_weather_override_available()) return false;
+    set_weather_hold_enabled(false, 0);
+    return game_features::queue_action(Text::ActionQueued, [] {
+        native_invoker::invoke<void>(kClearOverrideWeather);
+        native_invoker::invoke<void>(kClearWeatherTypePersist);
+        g_original_weather.reset();
+        return Text::ActionSent;
+    });
+}
+
+bool gravity_level_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kSetGravityLevel);
+}
+
+bool set_gravity_level(std::int32_t level) {
+    if (level < 0 || level > 3 || !gravity_level_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [level] {
+        native_invoker::invoke<void>(kSetGravityLevel, level);
+        return Text::ActionSent;
     });
 }
 
@@ -535,10 +751,99 @@ Text weather_name(std::uint32_t hash) noexcept {
     }
 }
 
+bool random_world_feature_available(RandomWorldFeature feature) noexcept {
+    const auto hash = random_world_hash(feature);
+    return hash && native_invoker::ready() && native_invoker::find_handler(hash);
+}
+
+bool random_world_feature_enabled(RandomWorldFeature feature) noexcept {
+    const auto index = static_cast<std::size_t>(feature);
+    return index < kRandomWorldFeatureCount && g_random_world_enabled[index].load(std::memory_order_acquire);
+}
+
+bool set_random_world_feature_enabled(RandomWorldFeature feature, bool enabled) {
+    const auto index = static_cast<std::size_t>(feature);
+    if (index >= kRandomWorldFeatureCount || !random_world_feature_available(feature)) return false;
+    const auto hash = random_world_hash(feature);
+    return game_features::queue_action(Text::ActionQueued, [index, hash, enabled] {
+        g_random_world_enabled[index].store(enabled, std::memory_order_release);
+        native_invoker::invoke<void>(hash, !enabled);
+        g_random_world_last_apply[index] = enabled ? GetTickCount64() : 0;
+        return Text::ActionSent;
+    });
+}
+
+bool world_density_available(WorldDensity density) noexcept { return density_handlers(density); }
+
+bool world_density_enabled(WorldDensity density) noexcept {
+    const auto index = static_cast<std::size_t>(density);
+    return index < kWorldDensityCount && g_world_density_enabled[index].load(std::memory_order_acquire);
+}
+
+void set_world_density_enabled(WorldDensity density, bool enabled) noexcept {
+    const auto index = static_cast<std::size_t>(density);
+    if (index < kWorldDensityCount) g_world_density_enabled[index].store(enabled, std::memory_order_release);
+}
+
+void set_world_density_multiplier(WorldDensity density, float multiplier) noexcept {
+    const auto index = static_cast<std::size_t>(density);
+    if (index < kWorldDensityCount && std::isfinite(multiplier))
+        g_world_density_multiplier[index].store(std::clamp(multiplier, 0.0f, 3.0f), std::memory_order_release);
+}
+
+bool game_pause_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kSetGamePaused);
+}
+
+bool game_paused() noexcept { return g_game_paused.load(std::memory_order_acquire); }
+
+bool set_game_paused(bool paused) {
+    if (!game_pause_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [paused] {
+        native_invoker::invoke<void>(kSetGamePaused, paused);
+        g_game_paused.store(paused, std::memory_order_release);
+        return Text::ActionSent;
+    });
+}
+
+bool far_lights_available() noexcept {
+    return native_invoker::ready() && native_invoker::find_handler(kDisableFarArtificialLights);
+}
+
+bool far_lights_disabled() noexcept {
+    return g_far_lights_disabled.load(std::memory_order_acquire);
+}
+
+bool set_far_lights_disabled(bool disabled) {
+    if (!far_lights_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [disabled] {
+        native_invoker::invoke<void>(kDisableFarArtificialLights, disabled);
+        g_far_lights_disabled.store(disabled, std::memory_order_release);
+        return Text::ActionSent;
+    });
+}
+
 void restore_temporary_settings() {
+    set_weather_hold_enabled(false, 0);
+    g_clock_sync_enabled.store(false, std::memory_order_release);
+    g_clock_sync_next_apply.store(0, std::memory_order_release);
     g_clock_hold_enabled.store(false, std::memory_order_release);
     g_clock_hold_requested.store(false, std::memory_order_release);
     g_clock_hold_failures = 0;
+    for (auto& enabled : g_world_density_enabled) enabled.store(false, std::memory_order_release);
+    if (g_game_paused.exchange(false, std::memory_order_acq_rel) &&
+        native_invoker::find_handler(kSetGamePaused))
+        native_invoker::invoke<void>(kSetGamePaused, false);
+    if (g_far_lights_disabled.exchange(false, std::memory_order_acq_rel) &&
+        native_invoker::find_handler(kDisableFarArtificialLights))
+        native_invoker::invoke<void>(kDisableFarArtificialLights, false);
+    for (std::size_t index = 0; index < kRandomWorldFeatureCount; ++index) {
+        if (g_random_world_enabled[index].exchange(false, std::memory_order_acq_rel)) {
+            const auto hash = random_world_hash(static_cast<RandomWorldFeature>(index));
+            if (native_invoker::find_handler(hash)) native_invoker::invoke<void>(hash, true);
+        }
+        g_random_world_last_apply[index] = 0;
+    }
     restore_clock_pause_if_owned();
     g_clock_pause_requested.store(false, std::memory_order_release);
     restore_clock_speed_if_owned();

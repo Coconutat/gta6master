@@ -418,6 +418,67 @@ bool pool(Pool& result) {
 }
 bool slots(const Pool& pool, std::vector<std::uint32_t>& result);
 Entity guid(std::uintptr_t entity) noexcept;
+bool collect_nearby_vehicles(float x, float y, float z, float radius, bool skip_current,
+    std::vector<Entity>& result) {
+    result.clear();
+    if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) ||
+        !std::isfinite(radius) || radius < 5.0f || radius > 300.0f || !nearby_vehicle_enumeration_available())
+        return false;
+
+    Pool current{};
+    std::vector<std::uint32_t> states;
+    if (!pool(current) || !slots(current, states)) return false;
+    const auto base = game_image_base();
+    const auto ped = invoke<Ped>(get_player, std::int32_t{0});
+    const auto own_vehicle = ped.IsValid() ? invoke<Entity>(current_vehicle, ped, false) : Entity{};
+    const Vector3 center{x, y, z, 0.0f};
+    const float radius_squared = radius * radius;
+    std::vector<std::pair<float, Entity>> ordered;
+    ordered.reserve(128);
+
+    for (std::size_t i = 0; i < states.size(); ++i) {
+        if ((states[i] & current.mask) == current.mask ||
+            i > (std::numeric_limits<std::uintptr_t>::max() - current.storage) / current.stride ||
+            i > (std::numeric_limits<std::uintptr_t>::max() - current.slots) / sizeof(std::uint32_t)) continue;
+        const auto entity_address = current.storage + i * current.stride;
+        std::uint8_t entity_type{};
+        if (!read(entity_address + 0x30, entity_type) || entity_type != 2) continue;
+
+        const auto vehicle = guid(entity_address);
+        if (!vehicle.IsValid() || !invoke<bool>(exists, vehicle) ||
+            (skip_current && ped.IsValid() && (vehicle == ped || vehicle == own_vehicle))) continue;
+        const auto position = invoke<Vector3>(coordinates, vehicle, false);
+        if (!std::isfinite(position.x) || !std::isfinite(position.y) || !std::isfinite(position.z)) continue;
+        const float dx = position.x - center.x;
+        const float dy = position.y - center.y;
+        const float dz = position.z - center.z;
+        const float distance_squared = dx * dx + dy * dy + dz * dz;
+        if (distance_squared > radius_squared) continue;
+
+        std::uint32_t state_after{};
+        std::uintptr_t archetype{};
+        std::uint64_t model{};
+        if (!read(current.slots + i * sizeof(state_after), state_after) || state_after != states[i] ||
+            !read(entity_address + 0x20, archetype) || !read(archetype ? archetype + 0x60 : 0, model) || !model ||
+            !invoke<bool>(model_valid, model) || !invoke<bool>(model_vehicle, model)) continue;
+        ordered.emplace_back(distance_squared, vehicle);
+        if (ordered.size() == 512) break;
+    }
+
+    std::uintptr_t current_pool_address{};
+    Pool current_check{};
+    if (!read(base + 0x0ABBE8C8, current_pool_address) || !current_pool_address ||
+        !read(current_pool_address, current_check) || current_check.storage != current.storage ||
+        current_check.slots != current.slots || current_check.capacity != current.capacity) return false;
+
+    std::sort(ordered.begin(), ordered.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    result.reserve(ordered.size());
+    for (const auto& [distance_squared, vehicle] : ordered) {
+        (void)distance_squared;
+        if (invoke<bool>(exists, vehicle)) result.push_back(vehicle);
+    }
+    return true;
+}
 bool nearest_vehicle(Entity& result, Vector3 player_position) {
     Pool current{};
     std::vector<std::uint32_t> states;
@@ -567,6 +628,11 @@ void tick_warp() {
 }
 } // namespace
 
+bool nearby_vehicles(float x, float y, float z, float radius, bool skip_current,
+    std::vector<Entity>& result) {
+    return collect_nearby_vehicles(x, y, z, radius, skip_current, result);
+}
+
 bool available() noexcept {
     if (!ready()) return false;
     for (auto hash : {get_player, current_vehicle, coordinates, heading, entity_model, exists,
@@ -609,6 +675,12 @@ bool warp_nearest_available() noexcept {
         find_handler(coordinates) && find_handler(exists) && find_handler(model_valid) &&
         find_handler(model_vehicle) && find_handler(ped_in_vehicle_seat) &&
         find_handler(set_ped_into_vehicle) && pool(current);
+}
+bool nearby_vehicle_enumeration_available() noexcept {
+    Pool current{};
+    return ready() && find_handler(get_player) && find_handler(current_vehicle) &&
+        find_handler(coordinates) && find_handler(exists) && find_handler(model_valid) &&
+        find_handler(model_vehicle) && pool(current);
 }
 bool warp_nearest_pending() noexcept {
     return warp_pending.load(std::memory_order_acquire);
@@ -775,6 +847,45 @@ bool refresh_runtime_catalog() {
     }
     return true;
 }
+bool collect_nearby_vehicle_models_available() noexcept {
+    return available() && nearby_vehicle_enumeration_available() && !busy() &&
+        !runtime_catalog_pending.load(std::memory_order_acquire);
+}
+bool collect_nearby_vehicle_models() {
+    if (!collect_nearby_vehicle_models_available()) return false;
+    return game_features::queue_action(Text::ActionQueued, [] {
+        const auto ped = invoke<Ped>(get_player, 0);
+        if (!ped.IsValid() || !invoke<bool>(exists, ped)) return Text::LocalPlayerNotReady;
+        const auto position = invoke<Vector3>(coordinates, ped, true);
+        std::vector<Entity> vehicles;
+        if (!finite(position) || !nearby_vehicles(position.x, position.y, position.z,
+                150.0f, false, vehicles)) return Text::ActionFailed;
+
+        for (const auto& preset : presets) runtime_known_models.insert(preset.model);
+        {
+            std::lock_guard lock(runtime_presets_mutex);
+            for (const auto& preset : runtime_presets) runtime_known_models.insert(preset.model);
+        }
+
+        std::vector<RuntimePreset> discovered;
+        discovered.reserve(vehicles.size());
+        for (const auto vehicle : vehicles) {
+            if (!invoke<bool>(exists, vehicle)) continue;
+            const auto model = invoke<std::uint64_t>(entity_model, vehicle);
+            if (!model || !runtime_known_models.insert(model).second) continue;
+            auto key = model_key_text(model);
+            discovered.push_back({model, key, std::move(key)});
+        }
+        const auto added = discovered.size();
+        if (added) {
+            std::lock_guard lock(runtime_presets_mutex);
+            for (auto& preset : discovered) runtime_presets.push_back(std::move(preset));
+        }
+        gta6master_log::write("Nearby vehicle model collection finished. added=" +
+            std::to_string(added) + ", total runtime models=" + std::to_string(runtime_catalog_count()));
+        return Text::RuntimeVehicleCatalogRefreshed;
+    });
+}
 bool spawn(std::size_t preset, float distance, bool enter_when_ready, bool unlock_when_ready) {
     if (!available() || busy() || (enter_when_ready && !seat_available()) ||
         (unlock_when_ready && !unlocked_spawn_available()) ||
@@ -797,8 +908,14 @@ bool spawn(std::size_t preset, float distance, bool enter_when_ready, bool unloc
         }
         if (preset > 0 && !model) return Text::SpawnInvalidModel;
         if (!model) {
-            const auto vehicle = invoke<Entity>(current_vehicle, ped, false);
-            if (!vehicle.IsValid()) return Text::VehicleRequired;
+            auto vehicle = invoke<Entity>(current_vehicle, ped, false);
+            if (!vehicle.IsValid()) {
+                const auto position = invoke<Vector3>(coordinates, ped, true);
+                std::vector<Entity> nearby;
+                if (!finite(position) || !nearby_vehicles(position.x, position.y, position.z,
+                        100.0f, true, nearby) || nearby.empty()) return Text::VehicleRequired;
+                vehicle = nearby.front();
+            }
             model = invoke<std::uint64_t>(entity_model, vehicle);
         }
         if (!model || !invoke<bool>(model_valid, model) || !invoke<bool>(model_vehicle, model))

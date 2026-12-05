@@ -3,6 +3,7 @@
 #include "native_invoker.hpp"
 #include <cstddef>
 #include <string_view>
+#include <vector>
 
 namespace vehicle_spawn {
 bool available() noexcept;
@@ -13,6 +14,9 @@ bool unlock_pending() noexcept;
 bool warp_nearest_available() noexcept;
 bool warp_nearest_pending() noexcept;
 bool warp_into_nearest_vehicle();
+bool nearby_vehicle_enumeration_available() noexcept;
+bool nearby_vehicles(float x, float y, float z, float radius, bool skip_current,
+    std::vector<native_invoker::Entity>& result);
 bool engine_condition(native_invoker::Entity vehicle, float& current, float& maximum) noexcept;
 bool busy() noexcept;
 std::size_t preset_count();
@@ -27,6 +31,8 @@ bool runtime_catalog_available() noexcept;
 bool runtime_catalog_refresh_pending() noexcept;
 std::size_t runtime_catalog_count();
 bool refresh_runtime_catalog();
+[[nodiscard]] bool collect_nearby_vehicle_models_available() noexcept;
+bool collect_nearby_vehicle_models();
 bool spawn(std::size_t preset, float distance, bool enter_when_ready = false, bool unlock_when_ready = false);
 bool cancel();
 void tick(); // Script thread only.
