@@ -3,6 +3,7 @@
 #include "process_memory.hpp"
 #include "game_features.hpp"
 #include "focus_lock.hpp"
+#include "fault_guard.hpp"
 
 #include <Windows.h>
 #include <TlHelp32.h>
@@ -13,6 +14,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
 #include <deque>
 #include <mutex>
@@ -432,6 +434,8 @@ bool initialize() {
         return false;
     }
 
+    if (fault_guard::register_unwind_data(image_base))
+        gta6master_log::write("Registered the game image's unwind data (the runner had not).");
     if (!initialize_hook()) {
         clear_handlers();
         g_handler_count.store(0, std::memory_order_release);
@@ -488,6 +492,7 @@ bool shutdown() {
         MH_Uninitialize();
         gta6master_log::write("Script UpdateAll hook removed.");
     }
+    fault_guard::unregister_unwind_data();
     g_runtime = {};
     clear_handlers();
     g_handler_count.store(0, std::memory_order_release);
@@ -536,6 +541,24 @@ Handler find_handler(std::uint64_t hash) noexcept {
     std::shared_lock lock(g_handlers_mutex);
     const auto found = g_handlers.find(hash);
     return found == g_handlers.end() ? nullptr : found->second;
+}
+
+namespace {
+void log_native_fault(std::uint64_t hash, std::uint32_t code) {
+    char text[96];
+    std::snprintf(text, sizeof(text), "Native 0x%016llX faulted (0x%08lX); call skipped.",
+        static_cast<unsigned long long>(hash), static_cast<unsigned long>(code));
+    gta6master_log::write(text);
+}
+} // namespace
+
+bool call_guarded(Handler handler, CallContext* context, std::uint64_t hash) noexcept {
+    struct Call { Handler handler; CallContext* context; } call{handler, context};
+    std::uint32_t code{};
+    if (fault_guard::run([](void* p) { auto* c = static_cast<Call*>(p); c->handler(c->context); },
+            &call, &code)) return true;
+    log_native_fault(hash, code);
+    return false;
 }
 
 } // namespace native_invoker

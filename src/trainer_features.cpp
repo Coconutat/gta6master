@@ -52,7 +52,9 @@ constexpr std::uint64_t camera_rotation = 0xA7D6A859FDAD2D4A;
 constexpr std::uint64_t model_is_ped = 0x292E82253C0F6216;
 constexpr std::uint64_t model_get = 0x6DEF2C9A2589560C;
 constexpr std::uint64_t model_request = 0x9DB903CF05D701C5;
-constexpr std::uint64_t model_loaded = 0x8D3BF9249A7145EE;
+// The 64-bit model-loaded check vehicle spawning uses (analysis/vehicle-spawn-scarlett.md);
+// 0x8D3BF9249A7145EE, the GTA V-named guess, faults when given a Ped model key.
+constexpr std::uint64_t model_loaded = 0x622A2E49ED7C4747;
 constexpr std::uint64_t model_release = 0xD742B065B5269106;
 constexpr std::uint64_t create_ped = 0xC3A8018F37C83A00;
 constexpr std::uint64_t delete_entity = 0x18DF83E9A16B15F6;
