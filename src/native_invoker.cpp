@@ -434,7 +434,6 @@ bool initialize() {
         return false;
     }
 
-    fault_guard::install();
     if (fault_guard::register_unwind_data(image_base))
         gta6master_log::write("Registered the game image's unwind data (the runner had not).");
     if (!initialize_hook()) {
@@ -493,7 +492,6 @@ bool shutdown() {
         MH_Uninitialize();
         gta6master_log::write("Script UpdateAll hook removed.");
     }
-    fault_guard::remove();
     fault_guard::unregister_unwind_data();
     g_runtime = {};
     clear_handlers();

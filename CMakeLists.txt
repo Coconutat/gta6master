@@ -123,7 +123,7 @@ if(BUILD_TESTING)
     add_test(NAME focus_lock_filters_only_focus_drain COMMAND gta6master_focus_lock_test)
     add_executable(gta6master_fault_guard_test tests/fault_guard.cpp src/fault_guard.cpp)
     target_include_directories(gta6master_fault_guard_test PRIVATE src)
-    add_test(NAME fault_guard_survives_fault_without_unwind_data COMMAND gta6master_fault_guard_test)
+    add_test(NAME fault_guard_unwinds_before_returning_fault COMMAND gta6master_fault_guard_test)
     add_test(NAME load_menu_and_unload
         COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/smoke.ps1"

@@ -1,6 +1,5 @@
-// Reproduces the larp situation: a fault inside code that has no registered unwind data (the
-// game image as larp maps it). __try cannot catch it there; fault_guard must, and the thread
-// must go on normally afterwards.
+// Checks that a hardware fault in a function with registered unwind data is caught only after
+// normal Windows unwinding has run the faulting caller's SEH cleanup.
 #include "fault_guard.hpp"
 
 #include <Windows.h>
@@ -18,8 +17,16 @@ ReadFn g_read = nullptr;
 std::uint64_t g_value = 0x1122334455667788ULL;
 std::uint64_t g_result = 0;
 
-void read_bad(void*) { g_result = g_read(reinterpret_cast<const void*>(~std::uintptr_t{0})); }
 void read_good(void*) { g_result = g_read(&g_value); }
+volatile LONG g_cleanup_count = 0;
+
+void read_bad_with_cleanup(void*) {
+    __try {
+        g_result = g_read(reinterpret_cast<const void*>(~std::uintptr_t{0}));
+    } __finally {
+        InterlockedIncrement(&g_cleanup_count);
+    }
+}
 
 int seh_catches(ReadFn read) {
     __try {
@@ -58,38 +65,27 @@ std::uintptr_t build_image() {
 } // namespace
 
 int main() {
-    // Code page with no RtlAddFunctionTable entry, like an image mapped by a compatibility layer.
-    void* page = VirtualAlloc(nullptr, 4096, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
-    if (!page) return 1;
-    std::memcpy(page, kReadThroughArgument, sizeof(kReadThroughArgument));
-    FlushInstructionCache(GetCurrentProcess(), page, sizeof(kReadThroughArgument));
-    g_read = reinterpret_cast<ReadFn>(page);
-
-    if (!fault_guard::install() || !fault_guard::installed()) return 2;
+    // A minimal mapped image provides the unwind data Windows needs to cross the faulting stub.
+    const auto image = build_image();
+    if (!image) return 1;
+    if (!fault_guard::register_unwind_data(image)) return 2;
+    if (fault_guard::register_unwind_data(image)) return 3;  // only once
+    g_read = reinterpret_cast<ReadFn>(image + 0x1000);
+    if (!seh_catches(g_read)) return 4;
 
     std::uint32_t code = 0;
-    if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 3;
-
-    for (int i = 0; i < 3; ++i) {  // repeated faults on the same thread
+    if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 5;
+    for (int i = 0; i < 3; ++i) {
         code = 0;
         g_result = 0;
-        if (fault_guard::run(read_bad, nullptr, &code)) return 4;
-        if (code != EXCEPTION_ACCESS_VIOLATION) return 5;
+        if (fault_guard::run(read_bad_with_cleanup, nullptr, &code)) return 6;
+        if (code != EXCEPTION_ACCESS_VIOLATION) return 7;
+        if (g_cleanup_count != i + 1) return 8;
     }
+    // A normal call still succeeds after repeated unwound faults.
+    if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 9;
 
-    // The thread is healthy after the faults and later calls work again.
-    if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 6;
-
-    fault_guard::remove();
-    if (fault_guard::installed()) return 7;
-    VirtualFree(page, 0, MEM_RELEASE);
-
-    // Registering the image's own .pdata makes plain __try work across its frames.
-    const auto image = build_image();
-    if (!image) return 8;
-    if (!fault_guard::register_unwind_data(image)) return 9;
-    if (fault_guard::register_unwind_data(image)) return 10;  // only once
-    if (!seh_catches(reinterpret_cast<ReadFn>(image + 0x1000))) return 11;
     fault_guard::unregister_unwind_data();
+    VirtualFree(reinterpret_cast<void*>(image), 0, MEM_RELEASE);
     return 0;
 }

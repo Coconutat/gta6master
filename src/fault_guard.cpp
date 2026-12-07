@@ -5,59 +5,24 @@
 namespace fault_guard {
 namespace {
 
-thread_local CONTEXT* t_resume = nullptr;
-thread_local volatile DWORD t_fault_code = 0;
-PVOID g_handler = nullptr;
-
-LONG CALLBACK on_fault(EXCEPTION_POINTERS* info) {
-    CONTEXT* resume = t_resume;
-    if (!resume) return EXCEPTION_CONTINUE_SEARCH;
-    const DWORD code = info->ExceptionRecord->ExceptionCode;
+int exception_filter(DWORD code, std::uint32_t* result) noexcept {
     if (code != EXCEPTION_ACCESS_VIOLATION && code != EXCEPTION_IN_PAGE_ERROR &&
         code != EXCEPTION_ILLEGAL_INSTRUCTION && code != EXCEPTION_PRIV_INSTRUCTION &&
         code != EXCEPTION_INT_DIVIDE_BY_ZERO) return EXCEPTION_CONTINUE_SEARCH;
-    t_resume = nullptr;
-    t_fault_code = code;
-    // Resume right after RtlCaptureContext in run(); the faulting frames are abandoned.
-    // ponytail: a lock the game took before faulting stays taken; skipping the call is still
-    // far better than the certain crash.
-    *info->ContextRecord = *resume;
-    return EXCEPTION_CONTINUE_EXECUTION;
+    if (result) *result = code;
+    return EXCEPTION_EXECUTE_HANDLER;
 }
 
 } // namespace
 
-bool install() {
-    if (!g_handler) g_handler = AddVectoredExceptionHandler(1, on_fault);
-    return g_handler != nullptr;
-}
-
-void remove() {
-    if (g_handler && RemoveVectoredExceptionHandler(g_handler)) g_handler = nullptr;
-}
-
-bool installed() noexcept {
-    return g_handler != nullptr;
-}
-
-// noinline: the captured context must belong to this frame, alive for the whole call.
-__declspec(noinline) bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept {
-    if (!g_handler) {
+bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept {
+    if (!fn) return false;
+    __try {
         fn(argument);
         return true;
-    }
-    CONTEXT resume{};
-    t_fault_code = 0;
-    RtlCaptureContext(&resume);
-    if (t_fault_code != 0) {
-        if (code) *code = t_fault_code;
-        t_fault_code = 0;
+    } __except (exception_filter(GetExceptionCode(), code)) {
         return false;
     }
-    t_resume = &resume;
-    fn(argument);
-    t_resume = nullptr;
-    return true;
 }
 
 namespace {
