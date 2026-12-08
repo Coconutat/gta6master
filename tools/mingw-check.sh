@@ -27,20 +27,19 @@ cmake -S "$root" -B "$build" \
     -DCMAKE_TOOLCHAIN_FILE="$root/tools/mingw/toolchain.cmake" \
     -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON >/dev/null
 cmake --build "$build" -j "$(nproc)"
-# libgcc and libstdc++ are linked statically; std::thread still imports winpthread.
+# The MinGW runtime is linked statically (tools/mingw/fixups.cmake). The injected DLL cannot
+# rely on runtime DLLs beside it, so fail if any binary still imports one. Remove copies left
+# by older builds so the Wine smoke run cannot pick them up.
+rm -f "$build"/bin/libwinpthread-1.dll "$build"/bin/libgcc_s_*.dll "$build"/bin/libstdc++-6.dll
 for binary in "$build"/bin/*.exe "$build"/bin/*.dll; do
     # Capture first: grep -q closing the pipe early would trip pipefail via SIGPIPE.
     imports="$(x86_64-w64-mingw32-objdump -p "$binary")"
-    if [[ "$imports" == *"DLL Name: libwinpthread-1.dll"* ]]; then
-        runtime=""
-        for candidate in /usr/x86_64-w64-mingw32/bin /usr/x86_64-w64-mingw32/lib \
-                /usr/lib/gcc/x86_64-w64-mingw32/*; do
-            [[ -f "$candidate/libwinpthread-1.dll" ]] && { runtime="$candidate/libwinpthread-1.dll"; break; }
-        done
-        [[ -n "$runtime" ]] || { echo "libwinpthread-1.dll not found in the MinGW sysroot" >&2; exit 1; }
-        cp "$runtime" "$build/bin/"
-        break
-    fi
+    for runtime in libwinpthread-1.dll libgcc_s_seh-1.dll libstdc++-6.dll; do
+        if [[ "$imports" == *"DLL Name: $runtime"* ]]; then
+            echo "$(basename "$binary") imports $runtime; the MinGW runtime must be linked statically" >&2
+            exit 1
+        fi
+    done
 done
 echo "Build OK: $build/bin"
 [[ $smoke -eq 1 ]] || exit 0

@@ -16,12 +16,19 @@ function(gta6master_mingw_fixups)
     target_link_libraries(gta6master_module PRIVATE d3dcompiler)
     # The loader expects gta6master.dll, not libgta6master.dll.
     set_target_properties(gta6master_module PROPERTIES PREFIX "")
-    # Link libgcc/libstdc++ statically. A fully -static link fails on mingw-w64 v14
-    # (snprintf -> __ms_vsnprintf), so mingw-check.sh stages libwinpthread-1.dll instead.
+    # Link the MinGW runtime statically. A fully -static link fails on mingw-w64 v14
+    # (snprintf -> __ms_vsnprintf), so link libgcc/libstdc++ statically and pull in all of
+    # winpthread (std::thread needs it). A libwinpthread-1.dll beside gta6master.dll does not
+    # help: Windows looks for the injected DLL's dependencies in the game's folder, the system
+    # folders and PATH, so LoadLibraryW fails. --exclude-libs keeps winpthread's symbols out of
+    # the DLL's auto-exports.
     foreach(target gta6master_module gta6master_app gta6master_cli victory-gta6master-test-host
             gta6master_native_context_test gta6master_focus_lock_test gta6master_fault_guard_test)
         if(TARGET ${target})
-            target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++)
+            target_link_options(${target} PRIVATE -static-libgcc -static-libstdc++
+                -Wl,--exclude-libs,libwinpthread.a)
+            target_link_libraries(${target} PRIVATE
+                -Wl,-Bstatic,--whole-archive -lwinpthread -Wl,--no-whole-archive,-Bdynamic)
         endif()
     endforeach()
 endfunction()
