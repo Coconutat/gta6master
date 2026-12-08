@@ -72,6 +72,7 @@ $testData = Join-Path ([IO.Path]::GetTempPath()) ('gta6master-smoke-' + [guid]::
 $scripts = Join-Path $testData 'gta6master\scripts'
 New-Item -ItemType Directory -Path $scripts | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'memory.lua') -Destination $scripts
+Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'trainer.lua') -Destination $scripts
 $env:LOCALAPPDATA = $testData
 $hostProcess = $null
 try {
@@ -91,6 +92,9 @@ try {
     Wait-Until {
         (Get-Content -LiteralPath $logFile -Raw).Contains('Memory API smoke passed')
     } 'Lua memory scan, read, or write did not complete in the test host.'
+    Wait-Until {
+        (Get-Content -LiteralPath $logFile -Raw).Contains('Trainer API smoke passed')
+    } 'The Lua trainer option API did not pass in the test host.'
 
     Toggle-TestMenu
     Wait-Until { [Gta6masterSmoke]::IsWindowVisible((Find-TestMenu)) } 'The menu did not open.'

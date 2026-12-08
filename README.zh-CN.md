@@ -62,7 +62,7 @@ gta6master 是一个独立的 Windows x64 修改器程序。运行 `gta6master.e
 - **传送加载流程**会跨多次脚本更新请求目标区域碰撞并检查就绪，然后应用位置和朝向。标点传送查询地面高度，收藏传送保留记录高度；支持取消、12 秒超时和切换角色/载具时停止，结束清理加载焦点并读取位置确认。成功传送后可以撤销一次，回到传送前同一角色及实体的位置。
 - **世界**页面可设置小时和分钟、按整点前进或后退、选择六档预设时刻、保持所选时刻、跟随 Windows 系统时间、暂停/恢复游戏时钟、调整时钟速度、应用 0.1 到 1 倍慢动作，以及选择和持续保持游戏实际加载的天气。世界区域控件还可清理区域、扑灭附近火焰、维修、弹射或引爆半径内载具。附近载具操作复核池 slot 和实体句柄，每次最多处理 512 辆。风向角使用参考菜单的 0–6.28 弧度范围。暂停时钟使用目标 `PAUSE_CLOCK`/`_IS_CLOCK_PAUSED` Native 并读回状态，关闭或卸载时按快照所有权恢复。PC 修改器在睡眠阶段放行并重新冻结时钟的逻辑尚未迁入。未识别名称的天气通过 hash 区分。速度和天气均提供恢复原设置的按钮。
 - **世界区域与效果**提供清除玩家周围区域和扑灭附近火焰操作，半径可设为 5–300 米；还可调节交通/行人密度、让随机行人逃离玩家、关闭随机警察/火车/船只生成、暂停游戏、启用 PC 参考菜单的 Blackout 开关、设置重力等级、请求随机天气或清除天气覆盖，在前方触发可选类型爆炸，调整/停止镜头震动、设置色彩滤镜强度、清除屏幕效果及切换电台。
-- **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。发行包附带快捷操作、Native 调用和玩家坐标读取示例。
+- **脚本**页面加载本地 Lua 脚本。脚本可以创建自己的 ImGui 页签，并通过 `gta6master.native.invoke` 调用游戏 Native。通过 `gta6master.trainer` 可开关内置选项。发行包附带快捷操作、Native 调用、玩家坐标读取和开关选项示例。
 - DLL 通过专用退出事件和 `FreeLibraryAndExitThread` 支持正常卸载与重新加载。
 
 临时角色及载具开关在菜单隐藏时继续作用于当前实体。关闭、切换实体或卸载时，会在脚本线程请求恢复保存的原设置；脚本线程停滞时可能无法完成，日志会记录该情况。现金和角色进度属于实际变更，不随临时开关恢复。最新验证版 DLL 已放到标准 Release 输出路径，加载器和 GUI 冒烟测试通过，但当前没有运行中的 Victory 游戏目标，因此无限体力、动态车型目录、脱困和进入最近载具等功能尚无本版实机验证。动态车型目录可从运行时目录刷新，并与静态车型候选合并；车辆解锁现复用目标 setter 的专用 lock-record accessor，模拟器状态读回仍待验证，完整车辆 Mod 商店尚未接入。[PC 修改器分析与迁移清单](analysis/pc-modifier-review.md) · [车辆生成 IDB 分析](analysis/vehicle-spawn-scarlett.md) · [武器获取 IDB 分析](analysis/weapon-acquisition-scarlett.md)
@@ -83,6 +83,35 @@ end)
 `gta6master.native.invoke(hash, signature, args, callback)` 接受 Lua 整数、十进制字符串或 `0x` 十六进制字符串作为 64 位 Native hash。签名由脚本指定，例如 `{ args = { "ped", "bool" }, returns = "void" }` 对应 `{ ped, true }`。支持 `bool`、`int8/uint8`、`int16/uint16`、`int32/uint32`、`int64/uint64`、`float`、`double`、`pointer`、`string`、`guid`、`ped`、`entity` 和 `vector3`。整数指针地址可用 Lua 整数或十六进制字符串传入。字符串参数按 NUL 结尾缓冲区地址传递，字符串返回签名按指针地址整数返回。GUID、Ped 和 Entity 的参数与回调结果均使用 `{ low, high }` 数组，下标 `1` 和 `2` 分别存放低位和高位的 64 位 Lua 整数。Vector3 使用含三个数字的数组表。每个调用最多占用 32 个 Native 参数槽。
 
 成功入队返回 `true, request_id`。参数、签名或运行时检查失败时返回 `nil, error`。异步执行后的回调收到 `true, result`、`true`（`void` 返回）或 `false, error`。完整示例见 `examples/native_invoke.lua`。脚本错误会写入日志并停用对应脚本。脚本以 Lua 5.4 源码加载。
+
+### Lua 开关接口
+
+`gta6master.trainer` 按名称开关菜单内置的开关选项，可在页面回调、周期任务和事件中使用。
+
+| 接口 | 结果 |
+| --- | --- |
+| `list()` | 所有选项名称组成的数组 |
+| `available(name)` | 选项所需的游戏接口存在时为 `true` |
+| `enabled(name)` | 选项开启时为 `true` |
+| `set(name, enabled)` | 请求被接受时返回 `true`，否则返回 `nil, error` |
+
+```lua
+local trainer = gta6master.trainer
+gta6master.on_tick(1000, function()
+    if trainer.available("never_wanted") then trainer.set("never_wanted", true) end
+end)
+```
+
+多数选项在游戏脚本线程生效，因此 `set` 只负责入队，游戏应用后 `enabled` 才会返回新状态。与菜单相同，同一时间只执行一个排队的玩家操作：已有其他操作、传送、刷车或现金交易进行时，`set` 返回 `nil, error`，脚本可在之后的周期重试。请求的状态与当前状态相同时直接返回 `true`，不会入队，因此周期任务可以低成本地反复确认开关状态。开启选项要求其可用，关闭则总会尝试。未知名称返回 `nil, error`。需要额外参数的选项（如锁定时间和锁定天气）以及专注消耗锁定不在此接口中。完整示例见 `examples/trainer_options.lua`。
+
+| 分类 | 选项 |
+| --- | --- |
+| 玩家 | `invincibility`、`infinite_stamina`、`keep_vitals`、`disable_special_ability`、`one_shot_kill`、`teleport_gun`、`auto_walk`、`drunk_effect`、`first_person`、`fast_run`、`no_gravity`、`entity_no_gravity`、`no_ragdoll`、`invisible`、`infinite_breath`、`noclip`、`auto_heal`、`no_damage`、`freeze_position`、`no_collision`、`only_player_damage` |
+| 通缉 | `never_wanted`、`disable_wanted`、`everyone_ignore`、`police_ignore` |
+| 传送 | `auto_waypoint` |
+| 载具 | `auto_repair`、`vehicle_invincible`、`vehicle_invisible`、`bulletproof_tyres`、`nitro`、`infinite_fuel`、`auto_upright`、`vehicle_no_gravity` |
+| 武器 | `keep_weapons_on_death`、`auto_refill_ammo`、`infinite_ammo_clip`、`infinite_ammo` |
+| 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats` |
 
 ### Lua 内存接口
 
@@ -125,7 +154,7 @@ New-Item -ItemType Directory -Force build/gta6master-distribution
 Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
-Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua build/gta6master-distribution/examples
+Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua,build/gta6master-release/examples/trainer_options.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 

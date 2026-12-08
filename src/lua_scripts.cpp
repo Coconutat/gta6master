@@ -1,8 +1,11 @@
 #include "lua_scripts.hpp"
 
+#include "game_features.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
+#include "trainer_features.hpp"
+#include "world_features.hpp"
 
 #include <Windows.h>
 #include <imgui.h>
@@ -893,6 +896,192 @@ int api_on_event(lua_State* state) {
     return 1;
 }
 
+// Boolean trainer switches exposed to Lua by name. Every setter used here is safe to
+// call from the scheduler and render threads: each either stores an atomic or queues
+// its work for the game script thread. Menu-thread-only switches (Infinite Focus)
+// and switches that need extra parameters (clock and weather hold) are left out.
+struct TrainerOption {
+    const char* name;
+    bool (*available)();
+    bool (*enabled)();
+    bool (*set)(bool);
+};
+
+template<trainer_features::Toggle Feature>
+constexpr TrainerOption trainer_toggle(const char* name) {
+    return {name,
+        [] { return trainer_features::available(Feature); },
+        [] { return trainer_features::enabled(Feature); },
+        [](bool value) { return trainer_features::set_enabled(Feature, value); }};
+}
+
+template<game_features::PlayerPolicy Policy>
+constexpr TrainerOption player_policy(const char* name) {
+    return {name,
+        [] { return game_features::player_policy_available(Policy); },
+        [] { return game_features::player_policy_enabled(Policy); },
+        [](bool value) { return game_features::set_player_policy_enabled(Policy, value); }};
+}
+
+template<world_features::RandomWorldFeature Feature>
+constexpr TrainerOption random_world(const char* name) {
+    return {name,
+        [] { return world_features::random_world_feature_available(Feature); },
+        [] { return world_features::random_world_feature_enabled(Feature); },
+        [](bool value) { return world_features::set_random_world_feature_enabled(Feature, value); }};
+}
+
+template<world_features::WorldDensity Density>
+constexpr TrainerOption world_density(const char* name) {
+    return {name,
+        [] { return world_features::world_density_available(Density); },
+        [] { return world_features::world_density_enabled(Density); },
+        [](bool value) {
+            world_features::set_world_density_enabled(Density, value);
+            return true;
+        }};
+}
+
+using trainer_features::Toggle;
+using game_features::PlayerPolicy;
+using world_features::RandomWorldFeature;
+using world_features::WorldDensity;
+
+constexpr TrainerOption kTrainerOptions[]{
+    // Player
+    {"invincibility", game_features::invincibility_available, game_features::invincibility_enabled,
+        [](bool) { return game_features::toggle_invincibility(); }},
+    {"infinite_stamina", game_features::stamina_available, game_features::infinite_stamina_enabled,
+        game_features::set_infinite_stamina},
+    {"keep_vitals", game_features::keep_vitals_available, game_features::keep_vitals_enabled,
+        game_features::set_keep_vitals_enabled},
+    {"disable_special_ability", game_features::special_ability_disable_available,
+        game_features::special_ability_disabled, game_features::set_special_ability_disabled},
+    {"one_shot_kill", game_features::shooting_modifiers_available, game_features::one_shot_kill_enabled,
+        game_features::set_one_shot_kill_enabled},
+    {"teleport_gun", game_features::shooting_modifiers_available, game_features::teleport_gun_enabled,
+        game_features::set_teleport_gun_enabled},
+    {"auto_walk", game_features::auto_walk_available, game_features::auto_walk_enabled,
+        game_features::set_auto_walk_enabled},
+    {"drunk_effect", game_features::drunk_effect_available, game_features::drunk_effect_enabled,
+        game_features::set_drunk_effect_enabled},
+    {"first_person", game_features::first_person_available, game_features::first_person_enabled,
+        game_features::set_first_person_enabled},
+    {"fast_run", game_features::move_rate_available, game_features::fast_run_enabled,
+        game_features::set_fast_run_enabled},
+    {"no_gravity", game_features::no_gravity_available, game_features::no_gravity_enabled,
+        game_features::set_no_gravity_enabled},
+    trainer_toggle<Toggle::EntityGravity>("entity_no_gravity"),
+    trainer_toggle<Toggle::NoRagdoll>("no_ragdoll"),
+    trainer_toggle<Toggle::Invisible>("invisible"),
+    trainer_toggle<Toggle::InfiniteBreath>("infinite_breath"),
+    trainer_toggle<Toggle::Noclip>("noclip"),
+    trainer_toggle<Toggle::AutoHeal>("auto_heal"),
+    trainer_toggle<Toggle::NoDamage>("no_damage"),
+    trainer_toggle<Toggle::FreezePosition>("freeze_position"),
+    trainer_toggle<Toggle::NoCollision>("no_collision"),
+    trainer_toggle<Toggle::OnlyPlayerDamage>("only_player_damage"),
+    // Wanted level
+    {"never_wanted", game_features::never_wanted_available, game_features::never_wanted_enabled,
+        [](bool) { return game_features::toggle_never_wanted(); }},
+    player_policy<PlayerPolicy::DisableWanted>("disable_wanted"),
+    player_policy<PlayerPolicy::EveryoneIgnore>("everyone_ignore"),
+    player_policy<PlayerPolicy::PoliceIgnore>("police_ignore"),
+    // Teleport
+    {"auto_waypoint", game_features::waypoint_teleport_available, game_features::auto_waypoint_enabled,
+        game_features::set_auto_waypoint_enabled},
+    // Vehicle
+    trainer_toggle<Toggle::AutoRepair>("auto_repair"),
+    trainer_toggle<Toggle::VehicleInvincible>("vehicle_invincible"),
+    trainer_toggle<Toggle::VehicleInvisible>("vehicle_invisible"),
+    trainer_toggle<Toggle::BulletproofTyres>("bulletproof_tyres"),
+    trainer_toggle<Toggle::Nitro>("nitro"),
+    {"infinite_fuel", game_features::infinite_fuel_available, game_features::infinite_fuel_enabled,
+        game_features::set_infinite_fuel_enabled},
+    {"auto_upright", game_features::auto_upright_available, game_features::auto_upright_enabled,
+        game_features::set_auto_upright_enabled},
+    {"vehicle_no_gravity", game_features::vehicle_no_gravity_available,
+        game_features::vehicle_no_gravity_enabled, game_features::set_vehicle_no_gravity_enabled},
+    // Weapons
+    {"keep_weapons_on_death", game_features::keep_weapons_on_death_available,
+        game_features::keep_weapons_on_death_enabled, game_features::set_keep_weapons_on_death_enabled},
+    {"auto_refill_ammo", game_features::auto_refill_available, game_features::auto_refill_enabled,
+        game_features::set_auto_refill_enabled},
+    {"infinite_ammo_clip", game_features::infinite_ammo_available, game_features::infinite_ammo_enabled,
+        game_features::set_infinite_ammo},
+    {"infinite_ammo", game_features::reference_infinite_ammo_available,
+        game_features::reference_infinite_ammo_enabled, game_features::set_reference_infinite_ammo_enabled},
+    // World
+    {"follow_system_clock", world_features::clock_sync_available, world_features::clock_sync_enabled,
+        world_features::set_clock_sync_enabled},
+    {"pause_clock", world_features::clock_pause_available, world_features::clock_pause_enabled,
+        world_features::set_clock_paused},
+    {"pause_game", world_features::game_pause_available, world_features::game_paused,
+        world_features::set_game_paused},
+    {"blackout", world_features::far_lights_available, world_features::far_lights_disabled,
+        world_features::set_far_lights_disabled},
+    {"random_peds_flee", game_features::random_peds_flee_available, game_features::random_peds_flee_enabled,
+        game_features::set_random_peds_flee_enabled},
+    world_density<WorldDensity::Traffic>("traffic_density"),
+    world_density<WorldDensity::Pedestrians>("pedestrian_density"),
+    world_density<WorldDensity::AmbientPedestrians>("ambient_density"),
+    random_world<RandomWorldFeature::Police>("random_police"),
+    random_world<RandomWorldFeature::Trains>("random_trains"),
+    random_world<RandomWorldFeature::Boats>("random_boats"),
+};
+
+const TrainerOption* find_trainer_option(lua_State* state, int index) {
+    const auto name = lua_string_view(state, index);
+    for (const auto& option : kTrainerOptions) {
+        if (name == option.name) return &option;
+    }
+    return nullptr;
+}
+
+int api_trainer_list(lua_State* state) {
+    lua_createtable(state, static_cast<int>(std::size(kTrainerOptions)), 0);
+    lua_Integer index = 0;
+    for (const auto& option : kTrainerOptions) {
+        lua_pushstring(state, option.name);
+        lua_rawseti(state, -2, ++index);
+    }
+    return 1;
+}
+
+int api_trainer_available(lua_State* state) {
+    const auto* option = find_trainer_option(state, 1);
+    if (!option) return api_error(state, "unknown trainer option");
+    lua_pushboolean(state, option->available());
+    return 1;
+}
+
+int api_trainer_enabled(lua_State* state) {
+    const auto* option = find_trainer_option(state, 1);
+    if (!option) return api_error(state, "unknown trainer option");
+    lua_pushboolean(state, option->enabled());
+    return 1;
+}
+
+int api_trainer_set(lua_State* state) {
+    const auto* option = find_trainer_option(state, 1);
+    if (!option) return api_error(state, "unknown trainer option");
+    if (!lua_isboolean(state, 2)) return api_error(state, "set expects an option name and a boolean");
+    const bool value = lua_toboolean(state, 2) != 0;
+    // Skip requests that would not change anything, so scripts can reassert a state on
+    // every tick without occupying the single shared player-action slot.
+    if (option->enabled() == value) {
+        lua_pushboolean(state, true);
+        return 1;
+    }
+    // Like the menu, allow switching an option off even when its handlers are unavailable.
+    if (value && !option->available()) return api_error(state, "trainer option is unavailable");
+    if (!option->set(value)) {
+        return api_error(state, "trainer option request was rejected; another action may be pending");
+    }
+    lua_pushboolean(state, true);
+    return 1;
+}
+
 int ui_text(lua_State* state) {
     std::size_t length{};
     const char* value = luaL_checklstring(state, 1, &length);
@@ -958,6 +1147,13 @@ void register_api(Script& script) {
     add_api_function(state, script, "read", api_memory_read);
     add_api_function(state, script, "write", api_memory_write);
     lua_setfield(state, -2, "memory");
+
+    lua_newtable(state);
+    add_api_function(state, script, "list", api_trainer_list);
+    add_api_function(state, script, "available", api_trainer_available);
+    add_api_function(state, script, "enabled", api_trainer_enabled);
+    add_api_function(state, script, "set", api_trainer_set);
+    lua_setfield(state, -2, "trainer");
 
     lua_setglobal(state, "gta6master");
 }
