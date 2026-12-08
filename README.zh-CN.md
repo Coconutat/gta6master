@@ -86,32 +86,54 @@ end)
 
 ### Lua 开关接口
 
-`gta6master.trainer` 按名称开关菜单内置的开关选项，可在页面回调、周期任务和事件中使用。
+`gta6master.trainer` 按名称开关菜单内置的开关选项，并执行菜单中的一次性操作（按钮），可在页面回调、周期任务和事件中使用。
 
 | 接口 | 结果 |
 | --- | --- |
 | `list()` | 所有选项名称组成的数组 |
 | `available(name)` | 选项所需的游戏接口存在时为 `true` |
 | `enabled(name)` | 选项开启时为 `true` |
-| `set(name, enabled)` | 请求被接受时返回 `true`，否则返回 `nil, error` |
+| `set(name, enabled, ...)` | 请求被接受时返回 `true`，否则返回 `nil, error`。锁定类选项可带参数（见下文） |
+| `actions()` | 所有操作名称组成的数组 |
+| `action_args(name)` | 操作的参数说明，例如 `"[radius 5-300, default 30]"` |
+| `action_available(name)` | 操作当前可执行时为 `true` |
+| `run(name, ...)` | 带参数执行操作：被接受时返回 `true`，否则返回 `nil, error` |
+| `catalog(kind)` | 操作可接受的名称：`"weapons"`、`"ammo_types"`、`"weapon_collections"`、`"vehicles"`、`"locations"`、`"weather"` |
+| `remove_tracker()`、`tracker_pending()` | “移除追踪器”按钮（也可用 `remove_tracker` 操作），以及移除是否仍在进行 |
 
 ```lua
 local trainer = gta6master.trainer
 gta6master.on_tick(1000, function()
     if trainer.available("never_wanted") then trainer.set("never_wanted", true) end
 end)
+trainer.set("hold_clock", true, 12, 0)                 -- 锁定在正午
+trainer.run("spawn_vehicle", "current", 8, true)       -- 当前车型，8 米外，生成后上车
+trainer.run("acquire_weapon", trainer.catalog("weapons")[1], 100)
 ```
 
-多数选项在游戏脚本线程生效，因此 `set` 只负责入队，游戏应用后 `enabled` 才会返回新状态。与菜单相同，同一时间只执行一个排队的玩家操作：已有其他操作、传送、刷车或现金交易进行时，`set` 返回 `nil, error`，脚本可在之后的周期重试。请求的状态与当前状态相同时直接返回 `true`，不会入队，因此周期任务可以低成本地反复确认开关状态。开启选项要求其可用，关闭则总会尝试。未知名称返回 `nil, error`。需要额外参数的选项（如锁定时间和锁定天气）以及专注消耗锁定不在此接口中。完整示例见 `examples/trainer_options.lua`。
+多数选项和操作在游戏脚本线程生效，因此 `set` 和 `run` 只负责入队，游戏应用后 `enabled` 才会返回新状态，结果显示在菜单状态栏和日志中。与菜单相同，同一时间只执行一个排队的玩家操作：已有其他操作、传送、刷车或现金交易进行时，`set` 和 `run` 返回 `nil, error`，脚本可在之后的周期重试。请求的状态与当前状态相同时直接返回 `true`，不会入队，因此周期任务可以低成本地反复确认开关状态。开启选项或执行操作要求其可用，关闭选项则总会尝试。未知名称和无效参数返回 `nil, error`，不会执行任何操作。完整示例见 `examples/trainer_options.lua`。
 
 | 分类 | 选项 |
 | --- | --- |
-| 玩家 | `invincibility`、`infinite_stamina`、`keep_vitals`、`disable_special_ability`、`one_shot_kill`、`teleport_gun`、`auto_walk`、`drunk_effect`、`first_person`、`fast_run`、`no_gravity`、`entity_no_gravity`、`no_ragdoll`、`invisible`、`infinite_breath`、`noclip`、`auto_heal`、`no_damage`、`freeze_position`、`no_collision`、`only_player_damage` |
+| 玩家 | `invincibility`、`infinite_stamina`、`keep_vitals`、`disable_special_ability`、`one_shot_kill`、`teleport_gun`、`auto_walk`、`drunk_effect`、`first_person`、`fast_run`、`no_gravity`、`entity_no_gravity`、`no_ragdoll`、`invisible`、`infinite_breath`、`noclip`、`auto_heal`、`no_damage`、`freeze_position`、`no_collision`、`only_player_damage`、`infinite_focus` |
 | 通缉 | `never_wanted`、`disable_wanted`、`everyone_ignore`、`police_ignore` |
 | 传送 | `auto_waypoint` |
 | 载具 | `auto_repair`、`vehicle_invincible`、`vehicle_invisible`、`bulletproof_tyres`、`nitro`、`infinite_fuel`、`auto_upright`、`vehicle_no_gravity` |
 | 武器 | `keep_weapons_on_death`、`auto_refill_ammo`、`infinite_ammo_clip`、`infinite_ammo` |
-| 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats` |
+| 世界 | `follow_system_clock`、`pause_clock`、`pause_game`、`blackout`、`random_peds_flee`、`traffic_density`、`pedestrian_density`、`ambient_density`、`random_police`、`random_trains`、`random_boats`、`hold_clock`、`hold_weather` |
+
+`set("hold_clock", true, hour, minute)` 锁定指定时间，省略时间时锁定当前游戏时间。`set("hold_weather", true, weather)` 接受 `catalog("weather")` 中的名称或天气 hash。锁定开启时再次传入新参数即可修改锁定值。`infinite_focus` 由持有其 hook 的菜单线程应用，约 30 毫秒内生效。
+
+| 分类 | 操作 |
+| --- | --- |
+| 传送 | `teleport_to_waypoint`、`undo_teleport`、`cancel_teleport`、`clear_waypoint`、`teleport_forward`、`teleport_up`、`teleport_down`、`teleport_to`、`set_heading`、`save_location`、`teleport_to_location`、`delete_location` |
+| 武器 | `acquire_weapon`、`equip_weapon`、`set_ammo_by_type`、`give_weapon_collection`、`give_largest_weapon_collection`、`refill_current_weapon`、`fill_best_weapon_clip`、`drop_current_weapon`、`remove_all_ammo`、`hide_carried_weapons` |
+| 世界 | `set_clock`、`clock_add_hours`、`set_clock_speed`、`restore_clock_speed`、`set_time_scale`、`restore_time_scale`、`set_traffic_density`、`set_pedestrian_density`、`set_weather`、`restore_weather`、`random_weather`、`clear_weather_override`、`set_wind_direction`、`set_gravity_level`、`clear_area`、`stop_fires`、`repair_nearby_vehicles`、`launch_nearby_vehicles`、`explode_nearby_vehicles`、`set_camera_shake`、`stop_camera_shake`、`set_timecycle_strength`、`clear_screen_effects`、`skip_radio_station`、`explosion_ahead` |
+| 玩家 | `restore_health`、`restore_vitals`、`set_vital`、`set_max_health`、`set_health_recharge`、`set_opacity`、`clean_player`、`activate_special_ability`、`launch_upward`、`jump`、`suicide`、`extinguish_player`、`set_accuracy`、`set_sweat`、`set_move_rate`、`set_noclip_speed`、`refill_armour`、`clone_player`、`spawn_ped`、`delete_spawned_peds`、`restore_stamina`、`get_unstuck`、`bring_secondary_player`、`teleport_to_secondary_player`、`set_stamina_modifiers`、`reset_stamina_modifiers` |
+| 通缉与进度 | `clear_wanted_level`、`set_wanted_level`、`set_max_wanted_level`、`add_cash`、`set_attributes`、`set_criminal_record`、`set_relationship` |
+| 载具 | `refresh_vehicle_catalog`、`collect_nearby_vehicle_models`、`spawn_vehicle`、`cancel_vehicle_spawn`、`repair_vehicle`、`burst_tyres`、`explode_vehicle`、`remove_tracker`、`unlock_vehicle`、`warp_into_nearest_vehicle`、`boost_vehicle`、`stop_vehicle`、`set_power_increase`、`set_max_speed`、`set_steer_bias`、`vehicle_engine`、`kill_engine`、`fill_fuel`、`empty_fuel`、`clean_vehicle`、`dirty_vehicle`、`upright_vehicle`、`launch_vehicle`、`mark_vehicle_owned`、`extinguish_vehicle`、`vehicle_handbrake`、`vehicle_burnout`、`vehicle_alarm`、`vehicle_seatbelt`、`vehicle_hazards`、`vehicle_interior_light`、`vehicle_fullbeam`、`set_vehicle_lights`、`set_door_lock`、`open_doors`、`close_doors`、`break_doors`、`toggle_extra` |
+
+`action_args` 列出每个操作的参数和范围，与菜单滑块一致；可选参数使用菜单默认值。菜单的世界页面打开时，其密度滑块每帧都会重新设置倍率，覆盖 `set_traffic_density` 和 `set_pedestrian_density`。速度表叠加层以及刷车按钮旁的“生成后上车”和“解锁生成”复选框属于菜单设置而非游戏选项，请改用 `spawn_vehicle` 的参数。
 
 ### Lua 内存接口
 
