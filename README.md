@@ -136,3 +136,9 @@ Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gt
 The ZIP contains the MIT project license and the licenses for Dear ImGui v1.92.6, MinHook v1.3.4, and Lua 5.4.8. [Project license](LICENSE)
 
 CTest uses a standalone Win32 host to exercise loading, startup logging, menu visibility, title-bar dragging, control hit testing, unloading, reloading, and the Lua memory API. Test **Insert** and **Esc** with the actual game window focused. In-game testing confirmed that the loader found the correct runner, the DLL loaded, the log recorded 6,818 Native handlers and hook initialization, and VIctory remained responsive.
+
+### Linux compile check (MinGW-w64 and Wine)
+
+`tools/mingw-check.sh` cross-compiles the project on Linux with MinGW-w64 into `build-mingw/`. With `--smoke` it also runs the unit tests and loads the DLL into the test host under Wine in a fresh prefix, then checks the Lua smoke tests, that every test and example script loads, and that the DLL detaches cleanly. It needs CMake, `x86_64-w64-mingw32-gcc`, and for `--smoke` Wine and a display.
+
+GCC does not support MSVC structured exception handling, so the check maps `__try`/`__except`/`__finally` to C++ `try`/`catch` ([shim](tools/mingw/include/seh_compile_check.h)). Those binaries do not survive hardware faults: use them for compile checks and the test host only, never in the game. The fault guard unit test is skipped for the same reason. Release builds use MSVC.

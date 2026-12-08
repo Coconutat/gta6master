@@ -132,3 +132,9 @@ Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gt
 Dear ImGui 使用固定版本 `v1.92.6`，MinHook 使用固定版本 `v1.3.4`。下载归档 SHA-256 会在配置时校验。若根目录提供 `imgui-v1.92.6.tar.gz` 和 `minhook-v1.3.4.tar.gz` 则使用本地归档。发行包附带 MIT 项目许可证，以及 Dear ImGui、MinHook 和 Lua 的许可证。 [项目许可证](LICENSE)
 
 CTest 使用独立的 Win32 测试宿主，验证注入、启动日志、菜单初始隐藏、标题拖动命中区域、控件区域、窗口显示与关闭、卸载日志和重新加载。Insert/Esc 需要在真实桌面中游戏获得焦点时验证。实机已验证加载器识别正确 runner、DLL 能进入本机游戏进程，文件日志包含 6818 个 Native handler 与 hook 初始化记录，VIctory 持续响应。
+
+### Linux 编译检查（MinGW-w64 与 Wine）
+
+`tools/mingw-check.sh` 在 Linux 上用 MinGW-w64 交叉编译到 `build-mingw/`。加上 `--smoke` 时还会运行单元测试，并在全新的 Wine 前缀中把 DLL 注入测试宿主，检查 Lua 冒烟测试、所有测试与示例脚本能否加载，以及 DLL 能否正常卸载。需要 CMake、`x86_64-w64-mingw32-gcc`，`--smoke` 还需要 Wine 和图形显示。
+
+GCC 不支持 MSVC 结构化异常处理，因此该检查把 `__try`/`__except`/`__finally` 映射为 C++ `try`/`catch`（[shim](tools/mingw/include/seh_compile_check.h)）。这样构建的程序无法在硬件异常后继续运行，只能用于编译检查和测试宿主，切勿注入游戏。故障保护单元测试也因此跳过。正式版本使用 MSVC 构建。
