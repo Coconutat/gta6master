@@ -5,9 +5,9 @@
 #   tools/mingw-check.sh            configure and build into build-mingw/
 #   tools/mingw-check.sh --smoke    also run unit tests and the test-host Lua smoke under Wine
 #
-# The binaries are for compile checks and the test host only. MSVC structured exception
-# handling is mapped to C++ try/catch (tools/mingw/include/seh_compile_check.h), so they do
-# not survive hardware faults: never load this build into the game.
+# GCC has no __try/__except. src/fault_guard.cpp gives MinGW builds the same SEH fault handling
+# as MSVC builds (an assembly trampoline handled by __C_specific_handler), and
+# gta6master_fault_guard_test checks it. Wine is not Windows: confirm on Windows before play.
 #
 # Needs: cmake, x86_64-w64-mingw32-gcc/g++, and for --smoke: wine and a display.
 set -euo pipefail
@@ -55,11 +55,10 @@ trap cleanup EXIT
 rm -rf "$WINEPREFIX"
 wineboot -i >/dev/null 2>&1
 
-# fault_guard tests fault unwinding, which the try/catch mapping cannot provide.
-for test in gta6master_native_context_test gta6master_focus_lock_test; do
-    if wine "$bin/$test.exe" >/dev/null 2>&1; then echo "PASS: $test"; else fail "$test"; fi
+for test in gta6master_native_context_test gta6master_focus_lock_test gta6master_fault_guard_test; do
+    if wine "$bin/$test.exe" >/dev/null 2>&1; then echo "PASS: $test"
+    else fail "$test (exit $?)"; fi
 done
-echo "SKIP: gta6master_fault_guard_test (needs real SEH)"
 
 # Wine sets its own LOCALAPPDATA and ignores the Linux environment variable.
 local_app_data="$(winepath -u "$(wine cmd /c 'echo %LOCALAPPDATA%' 2>/dev/null | tr -d '\r')")"

@@ -20,22 +20,67 @@ std::uint64_t g_result = 0;
 void read_good(void*) { g_result = g_read(&g_value); }
 volatile LONG g_cleanup_count = 0;
 
-void read_bad_with_cleanup(void*) {
-    __try {
-        g_result = g_read(reinterpret_cast<const void*>(~std::uintptr_t{0}));
-    } __finally {
-        InterlockedIncrement(&g_cleanup_count);
-    }
+} // namespace
+
+// Referenced only from the assembly below in GCC builds; keep the compiler from dropping them.
+#if defined(_MSC_VER)
+#define ASM_REFERENCED
+#else
+#define ASM_REFERENCED [[gnu::used]]
+#endif
+
+// The faulting read and the cleanup stand in for game code: an MSVC-compiled frame with a
+// __finally that Windows must run while unwinding past it.
+extern "C" ASM_REFERENCED void fault_guard_test_read_bad(void*) {
+    g_result = g_read(reinterpret_cast<const void*>(~std::uintptr_t{0}));
+}
+extern "C" ASM_REFERENCED void fault_guard_test_cleanup(unsigned char, void*) {
+    InterlockedIncrement(&g_cleanup_count);
 }
 
-int seh_catches(ReadFn read) {
+#if defined(_MSC_VER)
+extern "C" void read_bad_with_cleanup(void* argument) {
     __try {
-        read(reinterpret_cast<const void*>(~std::uintptr_t{0}));
-        return 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return 1;
+        fault_guard_test_read_bad(argument);
+    } __finally {
+        fault_guard_test_cleanup(0, nullptr);
     }
 }
+#else
+// GCC cannot write __finally, so this is the frame MSVC would emit for the function above:
+// a scope-table entry with no jump target is a termination handler, run by RtlUnwindEx.
+// @unwind sets UNW_FLAG_UHANDLER, without which Windows skips the frame while unwinding.
+extern "C" void read_bad_with_cleanup(void* argument);
+asm(R"(
+    .text
+    .p2align 4
+    .globl read_bad_with_cleanup
+    .def read_bad_with_cleanup; .scl 2; .type 32; .endef
+    .seh_proc read_bad_with_cleanup
+read_bad_with_cleanup:
+    subq $40, %rsp
+    .seh_stackalloc 40
+    .seh_endprologue
+.Lcleanup_try_begin:
+    callq fault_guard_test_read_bad
+    nop
+.Lcleanup_try_end:
+    xorl %ecx, %ecx
+    xorl %edx, %edx
+    callq fault_guard_test_cleanup
+    addq $40, %rsp
+    ret
+    .seh_handler __C_specific_handler, @except, @unwind
+    .seh_handlerdata
+    .long 1
+    .rva .Lcleanup_try_begin, .Lcleanup_try_end, fault_guard_test_cleanup
+    .long 0
+    .text
+    .seh_endproc
+)");
+#endif
+
+namespace {
 
 // A minimal mapped "image": headers, the stub at 0x1000, its .pdata at 0x2000 and its unwind
 // info at 0x2010 (prolog: push rbx at 0, sub rsp 20h at 1, 5 bytes long).
@@ -71,9 +116,8 @@ int main() {
     if (!fault_guard::register_unwind_data(image)) return 2;
     if (fault_guard::register_unwind_data(image)) return 3;  // only once
     g_read = reinterpret_cast<ReadFn>(image + 0x1000);
-    if (!seh_catches(g_read)) return 4;
-
     std::uint32_t code = 0;
+    if (fault_guard::run(fault_guard_test_read_bad, nullptr, &code)) return 4;
     if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 5;
     for (int i = 0; i < 3; ++i) {
         code = 0;
@@ -84,6 +128,13 @@ int main() {
     }
     // A normal call still succeeds after repeated unwound faults.
     if (!fault_guard::run(read_good, nullptr, &code) || g_result != g_value) return 9;
+
+    // guarded() passes results through captures and reports faults the same way.
+    std::uint64_t local = 0;
+    if (!fault_guard::guarded([&] { local = g_read(&g_value); }) || local != g_value) return 10;
+    code = 0;
+    if (fault_guard::guarded([&] { local = g_read(reinterpret_cast<const void*>(~std::uintptr_t{0})); },
+            &code) || code != EXCEPTION_ACCESS_VIOLATION) return 11;
 
     fault_guard::unregister_unwind_data();
     VirtualFree(reinterpret_cast<void*>(image), 0, MEM_RELEASE);

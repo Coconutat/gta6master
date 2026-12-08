@@ -1,5 +1,6 @@
 #include "game_features.hpp"
 
+#include "fault_guard.hpp"
 #include "logger.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
@@ -416,9 +417,8 @@ bool submit_weapon_acquisition(native_invoker::Ped ped, std::uint32_t weapon,
     // Empty callback storage. The game owns the transaction and can finish it after unload.
     alignas(16) std::uint64_t callback[13]{};
     auto transaction = invalid;
-#if defined(_MSC_VER)
-    __try {
-#endif
+    bool submitted = false;
+    fault_guard::guarded([&] { submitted = [&]() -> bool {
         if (!ped.Low) return false;
         const auto resolve_ped = reinterpret_cast<void* (*)(const native_invoker::Ped*)>(base + 0x0526E340);
         const auto get_inventory = reinterpret_cast<void* (*)(std::uint32_t)>(base + 0x004DD470);
@@ -432,11 +432,8 @@ bool submit_weapon_acquisition(native_invoker::Ped ped, std::uint32_t weapon,
             base + 0x02EE4C60);
         submit(reinterpret_cast<void*>(inventory + 0x190), &transaction, &request, callback);
         return transaction != invalid;
-#if defined(_MSC_VER)
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-#endif
+    }(); });
+    return submitted;
 }
 
 void tick_weapon_acquisition() {

@@ -1,4 +1,5 @@
 #include "player_progress.hpp"
+#include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
@@ -68,43 +69,46 @@ bool submit_relationship(int points, std::uintptr_t object) noexcept {
     int high{}, low{};
     std::uint8_t blocked{};
     if (!read(object + 0x188, high) || !read(object + 0x18C, low) || !read(object + 0x191, blocked)) return false;
-    __try {
-        __try {
-            *reinterpret_cast<int*>(object + 0x188) = std::max(high, points);
-            *reinterpret_cast<int*>(object + 0x18C) = std::min(low, points);
-            *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
-            invoke<void>(relation_set, points, std::uint32_t{0});
-        } __finally {
-            *reinterpret_cast<int*>(object + 0x188) = high;
-            *reinterpret_cast<int*>(object + 0x18C) = low;
-            *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
-        }
-        return true;
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    const bool submitted = fault_guard::guarded([&] {
+        *reinterpret_cast<int*>(object + 0x188) = std::max(high, points);
+        *reinterpret_cast<int*>(object + 0x18C) = std::min(low, points);
+        *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
+        invoke<void>(relation_set, points, std::uint32_t{0});
+    });
+    // Runs whether or not the worker faulted (the former __finally), guarded on its own.
+    const bool restored = fault_guard::guarded([&] {
+        *reinterpret_cast<int*>(object + 0x188) = high;
+        *reinterpret_cast<int*>(object + 0x18C) = low;
+        *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
+    });
+    return submitted && restored;
 }
 bool submit_grade(int grade, std::uintptr_t object) noexcept {
     std::uint8_t blocked{};
     if (!read(object + 0x191, blocked)) return false;
-    __try {
-        __try {
-            *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
-            invoke<void>(relation_grade, grade);
-        } __finally {
-            *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
-        }
-        return true;
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    const bool submitted = fault_guard::guarded([&] {
+        *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
+        invoke<void>(relation_grade, grade);
+    });
+    // Runs whether or not the worker faulted (the former __finally), guarded on its own.
+    const bool restored = fault_guard::guarded([&] {
+        *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
+    });
+    return submitted && restored;
 }
 void* inventory() noexcept {
-    __try { return reinterpret_cast<void* (*)()>(game_image_base() + 0x02EDE700)(); }
-    __except(EXCEPTION_EXECUTE_HANDLER) { return nullptr; }
+    void* result{};
+    fault_guard::guarded([&] { result = reinterpret_cast<void* (*)()>(game_image_base() + 0x02EDE700)(); });
+    return result;
 }
 bool cash_balance(void* owner, std::int64_t& result) noexcept {
-    __try {
+    bool valid = false;
+    fault_guard::guarded([&] {
         result = reinterpret_cast<std::int64_t (*)(void*, std::uint32_t, std::uint32_t)>(
             game_image_base() + 0x00B1EF00)(owner, 0x7C407083, 0x96F2DE61);
-        return result >= 0;
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+        valid = result >= 0;
+    });
+    return valid;
 }
 struct CashReward { std::uint32_t hash; float amount; std::uint32_t flags; };
 struct RewardRequest {
@@ -125,13 +129,15 @@ bool grant_cash(void* owner, std::int64_t amount, std::uint32_t& transaction) no
     CashReward reward{0x64C35A35, static_cast<float>(amount), 0};
     RewardRequest request{game_image_base() + 0x0670ED20, 0, 0xBC9403C8, 0, 0xE9458527,
         0, 1, 1, &reward, 0, 0, nullptr};
-    __try {
+    bool granted = false;
+    fault_guard::guarded([&] {
         // The worker deep-copies both arrays before enqueueing its owned transaction object.
         reinterpret_cast<void (*)(void*, std::uint32_t*, const RewardRequest*, std::uint8_t)>(
             game_image_base() + 0x01BDFAB0)(owner, &transaction, &request, 2);
         std::uint32_t invalid{};
-        return read(game_image_base() + 0x0AB3CD80, invalid) && transaction != invalid;
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+        granted = read(game_image_base() + 0x0AB3CD80, invalid) && transaction != invalid;
+    });
+    return granted;
 }
 void finish_cash(Text result) {
     cash_active.store(false);

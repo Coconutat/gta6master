@@ -2,12 +2,24 @@
 
 #include <cstdint>
 
-// Runs a call under SEH so a hardware fault in the Native handler can be reported to the caller
+// Runs a call under SEH so a hardware fault in game code can be reported to the caller
 // after Windows unwinds the game frames and their cleanup handlers.
+//
+// MSVC builds use __try/__except. GCC has no SEH keywords, so MinGW builds use a small
+// assembly trampoline whose unwind data names __C_specific_handler with the same scope
+// table MSVC would emit: identical filtering and unwinding on both compilers.
 namespace fault_guard {
 
 // Calls fn(argument). Returns false, with the hardware exception code in *code, if it faulted.
+// Only hardware faults are caught (access violation, in-page error, illegal or privileged
+// instruction, integer divide by zero); other exceptions continue to outer handlers.
 bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept;
+
+// Calls f() under run(). Pass results out through the lambda's captures.
+template<typename F>
+bool guarded(F f, std::uint32_t* code = nullptr) noexcept {
+    return run([](void* function) { (*static_cast<F*>(function))(); }, &f, code);
+}
 
 // Registers the image's unwind data with Windows when the loader has not already done so.
 // Returns true only when this function added the table.

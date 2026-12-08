@@ -137,4 +137,4 @@ CTest 使用独立的 Win32 测试宿主，验证注入、启动日志、菜单�
 
 `tools/mingw-check.sh` 在 Linux 上用 MinGW-w64 交叉编译到 `build-mingw/`。加上 `--smoke` 时还会运行单元测试，并在全新的 Wine 前缀中把 DLL 注入测试宿主，检查 Lua 冒烟测试、所有测试与示例脚本能否加载，以及 DLL 能否正常卸载。需要 CMake、`x86_64-w64-mingw32-gcc`，`--smoke` 还需要 Wine 和图形显示。
 
-GCC 不支持 MSVC 结构化异常处理，因此该检查把 `__try`/`__except`/`__finally` 映射为 C++ `try`/`catch`（[shim](tools/mingw/include/seh_compile_check.h)）。这样构建的程序无法在硬件异常后继续运行，只能用于编译检查和测试宿主，切勿注入游戏。故障保护单元测试也因此跳过。正式版本使用 MSVC 构建。
+调用游戏代码统一经过 `fault_guard::run` 和 `fault_guard::guarded`（[故障保护](src/fault_guard.hpp)），它们捕获硬件异常，并先让 Windows 展开游戏的栈帧。MSVC 构建使用 `__try`/`__except`；GCC 没有 SEH 关键字，MinGW 构建改用一小段汇编跳板，其展开信息与 MSVC 生成的一样，指向 `__C_specific_handler` 和作用域表，因此过滤与展开行为相同。`gta6master_fault_guard_test` 对两种编译器都做验证，包括出错栈帧中的 `__finally` 清理会被执行。Wine 不能代替 Windows：MinGW 构建在用于游戏前应先在 Windows 上确认。两种编译器下受保护代码中的析构函数在出错时都不会执行（MSVC 使用 `/EHsc`），清理请放在受保护调用之后。
