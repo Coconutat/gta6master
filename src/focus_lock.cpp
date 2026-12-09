@@ -106,6 +106,13 @@ bool set_enabled(bool value) noexcept {
     return true;
 }
 
+bool request_pending(bool& value) noexcept {
+    const int request = g_request.load(std::memory_order_acquire);
+    if (request < 0) return false;
+    value = request != 0;
+    return true;
+}
+
 void request(bool value) noexcept { g_request.store(value ? 1 : 0, std::memory_order_release); }
 
 bool apply_request() noexcept {

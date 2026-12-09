@@ -1148,10 +1148,13 @@ int api_trainer_set(lua_State* state) {
     if (!lua_isboolean(state, 2)) return api_error(state, "set expects an option name and a boolean");
     const bool value = lua_toboolean(state, 2) != 0;
     const bool has_values = !lua_isnoneornil(state, 3);
+    bool pending_target{};
+    const bool has_pending_target = option->name == std::string_view{"infinite_focus"} &&
+        focus_lock::request_pending(pending_target);
     // Skip requests that would not change anything, so scripts can reassert a state on
     // every tick without occupying the single shared player-action slot. New values for a
     // hold (another time or weather) are always applied.
-    if (option->enabled() == value && !(value && has_values)) {
+    if (option->enabled() == value && !has_pending_target && !(value && has_values)) {
         lua_pushboolean(state, true);
         return 1;
     }
