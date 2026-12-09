@@ -187,3 +187,9 @@ Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gt
 The ZIP contains the MIT project license and the licenses for Dear ImGui v1.92.6, MinHook v1.3.4, and Lua 5.4.8. [Project license](LICENSE)
 
 CTest uses a standalone Win32 host to exercise loading, startup logging, menu visibility, title-bar dragging, control hit testing, unloading, reloading, and the Lua memory API. Test **Insert** and **Esc** with the actual game window focused. In-game testing confirmed that the loader found the correct runner, the DLL loaded, the log recorded 6,818 Native handlers and hook initialization, and VIctory remained responsive.
+
+### Linux compile check (MinGW-w64 and Wine)
+
+`tools/mingw-check.sh` cross-compiles the project on Linux with MinGW-w64 into `build-mingw/`. With `--smoke` it also runs the unit tests and loads the DLL into the test host under Wine in a fresh prefix, then checks the Lua smoke tests, that every test and example script loads, and that the DLL detaches cleanly. It needs CMake, `x86_64-w64-mingw32-gcc`, and for `--smoke` Wine and a display.
+
+Game code is called through `fault_guard::run` and `fault_guard::guarded` ([fault guard](src/fault_guard.hpp)), which catch hardware faults and let Windows unwind the game's frames first. MSVC builds use `__try`/`__except`. GCC has no SEH keywords, so MinGW builds use a small assembly trampoline whose unwind data names `__C_specific_handler` with the scope table MSVC would emit, giving the same filtering and unwinding. `gta6master_fault_guard_test` checks both, including that a faulting frame's `__finally` cleanup runs. The Wine run is not a substitute for Windows: confirm a MinGW build on Windows before using it in the game. Destructors in the guarded code do not run on a fault with either compiler (MSVC builds use `/EHsc`), so put cleanup after the guarded call.

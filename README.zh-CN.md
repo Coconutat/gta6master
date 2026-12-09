@@ -183,3 +183,9 @@ Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gt
 Dear ImGui 使用固定版本 `v1.92.6`，MinHook 使用固定版本 `v1.3.4`。下载归档 SHA-256 会在配置时校验。若根目录提供 `imgui-v1.92.6.tar.gz` 和 `minhook-v1.3.4.tar.gz` 则使用本地归档。发行包附带 MIT 项目许可证，以及 Dear ImGui、MinHook 和 Lua 的许可证。 [项目许可证](LICENSE)
 
 CTest 使用独立的 Win32 测试宿主，验证注入、启动日志、菜单初始隐藏、标题拖动命中区域、控件区域、窗口显示与关闭、卸载日志和重新加载。Insert/Esc 需要在真实桌面中游戏获得焦点时验证。实机已验证加载器识别正确 runner、DLL 能进入本机游戏进程，文件日志包含 6818 个 Native handler 与 hook 初始化记录，VIctory 持续响应。
+
+### Linux 编译检查（MinGW-w64 与 Wine）
+
+`tools/mingw-check.sh` 在 Linux 上用 MinGW-w64 交叉编译到 `build-mingw/`。加上 `--smoke` 时还会运行单元测试，并在全新的 Wine 前缀中把 DLL 注入测试宿主，检查 Lua 冒烟测试、所有测试与示例脚本能否加载，以及 DLL 能否正常卸载。需要 CMake、`x86_64-w64-mingw32-gcc`，`--smoke` 还需要 Wine 和图形显示。
+
+调用游戏代码统一经过 `fault_guard::run` 和 `fault_guard::guarded`（[故障保护](src/fault_guard.hpp)），它们捕获硬件异常，并先让 Windows 展开游戏的栈帧。MSVC 构建使用 `__try`/`__except`；GCC 没有 SEH 关键字，MinGW 构建改用一小段汇编跳板，其展开信息与 MSVC 生成的一样，指向 `__C_specific_handler` 和作用域表，因此过滤与展开行为相同。`gta6master_fault_guard_test` 对两种编译器都做验证，包括出错栈帧中的 `__finally` 清理会被执行。Wine 不能代替 Windows：MinGW 构建在用于游戏前应先在 Windows 上确认。两种编译器下受保护代码中的析构函数在出错时都不会执行（MSVC 使用 `/EHsc`），清理请放在受保护调用之后。

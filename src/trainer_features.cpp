@@ -1,5 +1,6 @@
 #include "trainer_features.hpp"
 
+#include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "logger.hpp"
 #include "process_memory.hpp"
@@ -179,29 +180,32 @@ void infinite_breath_tick(Ped ped) {
 // These accessors and offsets were checked against Scarlett workers, not copied from PS5.
 std::uintptr_t resolve(Entity guid) noexcept {
     if (!guid.IsValid() || !executable(0x007BA630)) return 0;
-    __try {
-        return reinterpret_cast<std::uintptr_t (*)(const Entity*)>(game_image_base() + 0x007BA630)(&guid);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    std::uintptr_t entity{};
+    fault_guard::guarded([&] {
+        entity = reinterpret_cast<std::uintptr_t (*)(const Entity*)>(game_image_base() + 0x007BA630)(&guid);
+    });
+    return entity;
 }
 std::uintptr_t component(Entity guid, std::uintptr_t getter) noexcept {
     const auto entity = resolve(guid);
     std::uint32_t id{};
     if (!read(entity ? entity + 0x9C : 0, id) || !executable(getter)) return 0;
-    __try {
-        return reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(game_image_base() + getter)(id);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+    std::uintptr_t result{};
+    fault_guard::guarded([&] {
+        result = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(game_image_base() + getter)(id);
+    });
+    return result;
 }
 bool vehicle_part(Entity guid, std::uint32_t category, std::uint32_t& part) noexcept {
     const auto entity = resolve(guid);
     std::uint32_t id{};
     if (!read(entity ? entity + 0x9C : 0, id) || !component(guid, 0x04E681D0) ||
         !executable(0x01244DC0)) return false;
-    __try {
+    return fault_guard::guarded([&] {
         // Scarlett's accessor reads the part at +0x20, unlike the PS5 menu's +0x1C.
         reinterpret_cast<void (*)(std::uint32_t*, std::uint32_t, std::uint32_t)>(
             game_image_base() + 0x01244DC0)(&part, id, category);
-        return true;
-    } __except(EXCEPTION_EXECUTE_HANDLER) { return false; }
+    });
 }
 enum class TrackerScan { Failed, Absent, Found, NotRemovable };
 struct TrackerPart { std::uint32_t id{}; bool removable{}; };

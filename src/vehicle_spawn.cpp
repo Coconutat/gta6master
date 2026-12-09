@@ -1,4 +1,5 @@
 #include "vehicle_spawn.hpp"
+#include "fault_guard.hpp"
 #include "game_features.hpp"
 #include "native_invoker.hpp"
 #include "process_memory.hpp"
@@ -207,19 +208,17 @@ std::uintptr_t vehicle_lock_record(Entity vehicle) noexcept {
     if (!vehicle.IsValid() || !base || !vehicle_lock_accessors_match()) return 0;
 
     std::uintptr_t entity{};
-    __try {
-        entity = reinterpret_cast<std::uintptr_t (*)(const Entity*)>(base + kEntityResolverRva)(&vehicle);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    if (!fault_guard::guarded([&] {
+            entity = reinterpret_cast<std::uintptr_t (*)(const Entity*)>(base + kEntityResolverRva)(&vehicle);
+        })) return 0;
 
     std::uint32_t handle{};
     if (!read(entity ? entity + 0x9C : 0, handle) || (handle & 0x3E0000) != 0x40000) return 0;
-    __try {
-        return reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(base + kVehicleLockRecordResolverRva)(handle);
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+    std::uintptr_t record{};
+    fault_guard::guarded([&] {
+        record = reinterpret_cast<std::uintptr_t (*)(std::uint32_t)>(base + kVehicleLockRecordResolverRva)(handle);
+    });
+    return record;
 }
 
 std::uintptr_t component_by_type(Entity guid, std::uint32_t type) noexcept {
@@ -227,9 +226,11 @@ std::uintptr_t component_by_type(Entity guid, std::uint32_t type) noexcept {
     if (!base) return 0;
     const auto entity = [&]() -> std::uintptr_t {
         if (!guid.IsValid() || !executable(0x007BA630)) return 0;
-        __try {
-            return reinterpret_cast<std::uintptr_t (*)(const Entity*)>(base + 0x007BA630)(&guid);
-        } __except(EXCEPTION_EXECUTE_HANDLER) { return 0; }
+        std::uintptr_t resolved{};
+        fault_guard::guarded([&] {
+            resolved = reinterpret_cast<std::uintptr_t (*)(const Entity*)>(base + 0x007BA630)(&guid);
+        });
+        return resolved;
     }();
     std::uint32_t handle{}, count{};
     std::uintptr_t index_table{}, data_table{};
@@ -298,13 +299,13 @@ std::string model_key_text(std::uint64_t model) {
 std::uintptr_t lookup_model_label_text(std::uint32_t label) noexcept {
     const auto base = game_image_base();
     if (!base || !label || !executable(lookup_label_rva)) return 0;
-    __try {
+    std::uintptr_t text{};
+    fault_guard::guarded([&] {
         using LookupLabel = const char*(__fastcall*)(std::uint32_t, bool);
         const auto lookup = reinterpret_cast<LookupLabel>(base + lookup_label_rva);
-        return reinterpret_cast<std::uintptr_t>(lookup(label, false));
-    } __except(EXCEPTION_EXECUTE_HANDLER) {
-        return 0;
-    }
+        text = reinterpret_cast<std::uintptr_t>(lookup(label, false));
+    });
+    return text;
 }
 bool copy_model_label(std::uintptr_t address, std::string& label) {
     if (!address) return false;
@@ -533,17 +534,22 @@ bool slots(const Pool& pool, std::vector<std::uint32_t>& result) {
 std::uint32_t submit(Request* request, int* status) noexcept {
     // All three callbacks are optional; no DLL code/data is retained by the game.
     alignas(16) std::array<std::uintptr_t, 12> callbacks{};
-    __try {
-        return reinterpret_cast<std::uint32_t (*)(Request*, const void*, int*)>(
-            game_image_base() + 0x04ABE250)(request, callbacks.data(), status);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { *status = -1; return UINT32_MAX; }
+    std::uint32_t id = UINT32_MAX;
+    if (!fault_guard::guarded([&] {
+            id = reinterpret_cast<std::uint32_t (*)(Request*, const void*, int*)>(
+                game_image_base() + 0x04ABE250)(request, callbacks.data(), status);
+        })) {
+        *status = -1;
+        return UINT32_MAX;
+    }
+    return id;
 }
 Entity guid(std::uintptr_t entity) noexcept {
     Entity result{};
-    __try {
-        reinterpret_cast<void (*)(void*, Entity*, int)>(game_image_base() + 0x002A6520)(
-            reinterpret_cast<void*>(entity), &result, 2);
-    } __except(EXCEPTION_EXECUTE_HANDLER) { result = {}; }
+    if (!fault_guard::guarded([&] {
+            reinterpret_cast<void (*)(void*, Entity*, int)>(game_image_base() + 0x002A6520)(
+                reinterpret_cast<void*>(entity), &result, 2);
+        })) result = {};
     return result;
 }
 void finish(Text status) {
