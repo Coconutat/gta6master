@@ -17,6 +17,15 @@ int exception_filter(DWORD code, std::uint32_t* result) noexcept {
 
 #if defined(_MSC_VER)
 
+void with_cleanup(void (*fn)(void*), void* argument,
+                  void (*cleanup)(void*), void* cleanup_argument) {
+    __try {
+        fn(argument);
+    } __finally {
+        cleanup(cleanup_argument);
+    }
+}
+
 bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept {
     if (!fn) return false;
     __try {
@@ -43,6 +52,8 @@ bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept {
 // filter finds it through the establisher frame (RSP after the prologue). The nop keeps the
 // return address inside the protected range, as MSVC does.
 extern "C" int fault_guard_seh_call(void (*fn)(void*), void* argument, std::uint32_t* code);
+extern "C" void fault_guard_seh_cleanup_call(void (*fn)(void*), void* argument,
+                                            void (*cleanup)(void*), void* cleanup_argument);
 
 asm(R"(
     .text
@@ -74,7 +85,42 @@ fault_guard_seh_call:
     .rva .Lfault_guard_try_begin, .Lfault_guard_try_end, fault_guard_seh_filter, .Lfault_guard_landing
     .text
     .seh_endproc
+
+    .p2align 4
+    .globl fault_guard_seh_cleanup_call
+    .def fault_guard_seh_cleanup_call; .scl 2; .type 32; .endef
+    .seh_proc fault_guard_seh_cleanup_call
+fault_guard_seh_cleanup_call:
+    subq $56, %rsp
+    .seh_stackalloc 56
+    .seh_endprologue
+    movq %r8, 32(%rsp)
+    movq %r9, 40(%rsp)
+    movq %rcx, %rax
+    movq %rdx, %rcx
+.Lfault_guard_cleanup_begin:
+    callq *%rax
+    nop
+.Lfault_guard_cleanup_end:
+    movq 40(%rsp), %rcx
+    callq *32(%rsp)
+    addq $56, %rsp
+    ret
+    .seh_handler __C_specific_handler, @unwind
+    .seh_handlerdata
+    .long 1
+    .rva .Lfault_guard_cleanup_begin, .Lfault_guard_cleanup_end, fault_guard_seh_cleanup
+    .long 0
+    .text
+    .seh_endproc
 )");
+
+extern "C" [[gnu::used]] void fault_guard_seh_cleanup(unsigned char, void* establisher_frame) {
+    auto* frame = static_cast<char*>(establisher_frame);
+    auto cleanup = *reinterpret_cast<void (**)(void*)>(frame + 32);
+    auto* argument = *reinterpret_cast<void**>(frame + 40);
+    cleanup(argument);
+}
 
 // Called by __C_specific_handler during the search pass, like an __except filter expression.
 extern "C" [[gnu::used]] LONG fault_guard_seh_filter(EXCEPTION_POINTERS* pointers,
@@ -84,6 +130,11 @@ extern "C" [[gnu::used]] LONG fault_guard_seh_filter(EXCEPTION_POINTERS* pointer
 }
 
 namespace fault_guard {
+
+void with_cleanup(void (*fn)(void*), void* argument,
+                  void (*cleanup)(void*), void* cleanup_argument) {
+    fault_guard_seh_cleanup_call(fn, argument, cleanup, cleanup_argument);
+}
 
 bool run(void (*fn)(void*), void* argument, std::uint32_t* code) noexcept {
     if (!fn) return false;

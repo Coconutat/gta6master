@@ -69,32 +69,26 @@ bool submit_relationship(int points, std::uintptr_t object) noexcept {
     int high{}, low{};
     std::uint8_t blocked{};
     if (!read(object + 0x188, high) || !read(object + 0x18C, low) || !read(object + 0x191, blocked)) return false;
-    const bool submitted = fault_guard::guarded([&] {
+    return fault_guard::guarded_with_cleanup([&] {
         *reinterpret_cast<int*>(object + 0x188) = std::max(high, points);
         *reinterpret_cast<int*>(object + 0x18C) = std::min(low, points);
         *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
         invoke<void>(relation_set, points, std::uint32_t{0});
-    });
-    // Runs whether or not the worker faulted (the former __finally), guarded on its own.
-    const bool restored = fault_guard::guarded([&] {
+    }, [&] {
         *reinterpret_cast<int*>(object + 0x188) = high;
         *reinterpret_cast<int*>(object + 0x18C) = low;
         *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
     });
-    return submitted && restored;
 }
 bool submit_grade(int grade, std::uintptr_t object) noexcept {
     std::uint8_t blocked{};
     if (!read(object + 0x191, blocked)) return false;
-    const bool submitted = fault_guard::guarded([&] {
+    return fault_guard::guarded_with_cleanup([&] {
         *reinterpret_cast<std::uint8_t*>(object + 0x191) = 0;
         invoke<void>(relation_grade, grade);
-    });
-    // Runs whether or not the worker faulted (the former __finally), guarded on its own.
-    const bool restored = fault_guard::guarded([&] {
+    }, [&] {
         *reinterpret_cast<std::uint8_t*>(object + 0x191) = blocked;
     });
-    return submitted && restored;
 }
 void* inventory() noexcept {
     void* result{};
