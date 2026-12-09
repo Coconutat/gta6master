@@ -49,6 +49,15 @@ constexpr std::array<unsigned char, 22> branch{
 #define CHECK(expr) do { if (!(expr)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #expr); return 1; } } while (false)
 
 int main() {
+    bool requested{};
+    CHECK(!focus_lock::request_pending(requested));
+    focus_lock::request(true);
+    CHECK(focus_lock::request_pending(requested) && requested);
+    focus_lock::request(false);
+    CHECK(focus_lock::request_pending(requested) && !requested);
+    CHECK(focus_lock::apply_request());
+    CHECK(!focus_lock::request_pending(requested));
+
     constexpr std::size_t page_size = 4096;
     auto* code = static_cast<unsigned char*>(VirtualAlloc(nullptr, page_size,
         MEM_COMMIT | MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE));

@@ -43,7 +43,8 @@ jobs:
             'gta6master.exe', 'gta6master-cli.exe', 'gta6master.dll',
             '使用说明.txt', 'README.md', 'README.zh-CN.md',
             'LICENSE', 'LICENSE-Dear-ImGui.txt', 'LICENSE-MinHook.txt', 'LICENSE-Lua-5.4.txt',
-            'examples/quick_actions.lua', 'examples/native_invoke.lua', 'examples/position_probe.lua'
+            'examples/quick_actions.lua', 'examples/native_invoke.lua', 'examples/position_probe.lua',
+            'examples/trainer_options.lua'
           )
           foreach ($file in $packageFiles) {
             if (!(Test-Path -LiteralPath (Join-Path 'build/install' $file) -PathType Leaf)) {

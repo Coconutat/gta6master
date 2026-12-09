@@ -256,6 +256,8 @@ public:
                 TranslateMessage(&message);
                 DispatchMessageW(&message);
             }
+            // Infinite Focus switched by a Lua script: the hook belongs to this thread.
+            if (!focus_lock::apply_request()) game_features::report_status(Text::InfiniteFocusFailed);
             const auto foreground = GetForegroundWindow();
             const bool menu_primary = (GetAsyncKeyState(menu_hotkey_primary_) & 0x8000) != 0;
             const bool menu_secondary = (GetAsyncKeyState(menu_hotkey_secondary_) & 0x8000) != 0;

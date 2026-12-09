@@ -58,7 +58,7 @@ User feedback (2026-11-30): health and vehicle spawning work. The vehicle repair
 - **World area and effects** provides reference actions to clear the area, put out fires, repair, launch or explode nearby vehicles within a selectable 5–300 metre radius around the player, adjust traffic/pedestrian density, make random peds flee, suppress random police/train/boat spawning, pause the game, apply the PC reference menu's Blackout toggle, set gravity level, request random weather or clear weather overrides, and control wind direction, explosions ahead, camera shake, timecycle strength, screen effects and radio station skipping. Nearby-vehicle actions validate pool slots and entity handles and cap each request at 512 vehicles.
 - **Teleport loading** requests destination collision over several script updates, checks readiness and then applies coordinates and heading. Waypoints query ground height; saved locations keep their recorded height. Teleport can be cancelled, times out after 12 seconds, and stops on a character/vehicle change. Completion clears the streaming focus and checks the resulting coordinates. **Undo last teleport** returns the same character and entity to the position and heading saved before the last successful teleport.
 - **World** provides hour/minute controls, one-hour steps, six time presets, selected-time hold, system-clock synchronization, direct game-clock pause, clock-speed adjustment, slow motion from 0.1x to 1x, and weather selection from the game's loaded weather list with a hold toggle. The clock-pause option uses the target `PAUSE_CLOCK`/`_IS_CLOCK_PAUSED` Native pair with readback and conditional restoration. PC sleep-stage clock release/re-freeze behavior is not included. Unknown weather types are identified by their hash. Restore buttons return speed and weather to their previous settings.
-- **Scripts** loads local Lua files that can add custom tabs and call game Natives. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), and a [player-position probe](examples/position_probe.lua).
+- **Scripts** loads local Lua files that can add custom tabs, call game Natives, and switch built-in trainer options. The archive includes [quick actions](examples/quick_actions.lua), [Native invocation](examples/native_invoke.lua), a [player-position probe](examples/position_probe.lua), and a [trainer options](examples/trainer_options.lua) script.
 - The DLL supports unloading and reloading through a dedicated stop event and `FreeLibraryAndExitThread`.
 
 Temporary player and vehicle switches follow the current entity while the menu is hidden. Disabling, changing entity or unloading requests restoration of captured settings on the game script thread. A stalled script thread can prevent cleanup, which is recorded in the log. Cash and character progress changes persist as game changes rather than temporary switches. The PC modifier findings and this migration pass are documented in the [PC modifier review](analysis/pc-modifier-review.md). The Release build and existing smoke tests pass; the added game effects still need runtime verification. The full paint/mod catalogue is not included. [Vehicle spawn IDB analysis](analysis/vehicle-spawn-scarlett.md) · [Weapon acquisition IDB analysis](analysis/weapon-acquisition-scarlett.md)
@@ -85,6 +85,57 @@ Available controls are `ui.text`, `ui.button`, `ui.checkbox`, `ui.slider_int`, a
 Supported types are `bool`, `int8/uint8`, `int16/uint16`, `int32/uint32`, `int64/uint64`, `float`, `double`, `pointer`, `string`, `guid`, `ped`, `entity`, and `vector3`. Pass pointer addresses as Lua integers or hexadecimal strings. The host passes string arguments as pointers to NUL-terminated buffers and returns `string` results as integer addresses. GUID, Ped, and Entity values use the array `{ low, high }` in both arguments and results. Indices `1` and `2` contain the low and high 64-bit Lua integers. Vector3 values use a three-number array. Each call can use up to 32 Native argument slots.
 
 Queueing returns `true, request_id` on success or `nil, error` on failure. After execution the callback receives `true, result`, `true` for a `void` return, or `false, error`. [Native call example](examples/native_invoke.lua)
+
+### Trainer options API
+
+`gta6master.trainer` switches the menu's built-in on/off options and runs its one-off actions (the buttons) by name. It works from tab callbacks, timers, and events.
+
+| Function | Result |
+| --- | --- |
+| `list()` | Array of every option name |
+| `available(name)` | `true` when the option's game handlers are present |
+| `enabled(name)` | `true` while the option is on |
+| `set(name, enabled, ...)` | `true` when the request was accepted, otherwise `nil, error`. Holds take values (below) |
+| `actions()` | Array of every action name |
+| `action_args(name)` | The action's arguments, such as `"[radius 5-300, default 30]"` |
+| `action_available(name)` | `true` when the action can run now |
+| `run(name, ...)` | Runs an action with its arguments: `true` when accepted, otherwise `nil, error` |
+| `catalog(kind)` | Names actions accept: `"weapons"`, `"ammo_types"`, `"weapon_collections"`, `"vehicles"`, `"locations"`, `"weather"` |
+| `remove_tracker()`, `tracker_pending()` | The Remove tracker button (also the `remove_tracker` action), and whether a removal is in progress |
+
+```lua
+local trainer = gta6master.trainer
+gta6master.on_tick(1000, function()
+    if trainer.available("never_wanted") then trainer.set("never_wanted", true) end
+end)
+trainer.set("hold_clock", true, 12, 0)                 -- hold noon
+trainer.run("spawn_vehicle", "current", 8, true)       -- the current model, 8 m away, and get in
+trainer.run("acquire_weapon", trainer.catalog("weapons")[1], 100)
+```
+
+Most options and actions apply on the game script thread, so `set` and `run` only queue the work, and `enabled` reports a change once the game has applied it. Results are shown in the menu status and the log. Like the menu, the trainer runs one queued player action at a time: `set` and `run` return `nil, error` while another action, teleport, spawn, or cash transaction is pending, and the script can retry on a later tick. Requesting the state an option already has returns `true` without queuing anything, so a timer can reassert options cheaply. Switching an option on, or running an action, requires it to be available; switching an option off is always attempted. Unknown names and invalid arguments return `nil, error`, and nothing runs. [Trainer options example](examples/trainer_options.lua)
+
+| Section | Options |
+| --- | --- |
+| Player | `invincibility`, `infinite_stamina`, `keep_vitals`, `disable_special_ability`, `one_shot_kill`, `teleport_gun`, `auto_walk`, `drunk_effect`, `first_person`, `fast_run`, `no_gravity`, `entity_no_gravity`, `no_ragdoll`, `invisible`, `infinite_breath`, `noclip`, `auto_heal`, `no_damage`, `freeze_position`, `no_collision`, `only_player_damage`, `infinite_focus` |
+| Wanted level | `never_wanted`, `disable_wanted`, `everyone_ignore`, `police_ignore` |
+| Teleport | `auto_waypoint` |
+| Vehicle | `auto_repair`, `vehicle_invincible`, `vehicle_invisible`, `bulletproof_tyres`, `nitro`, `infinite_fuel`, `auto_upright`, `vehicle_no_gravity` |
+| Weapons | `keep_weapons_on_death`, `auto_refill_ammo`, `infinite_ammo_clip`, `infinite_ammo` |
+| World | `follow_system_clock`, `pause_clock`, `pause_game`, `blackout`, `random_peds_flee`, `traffic_density`, `pedestrian_density`, `ambient_density`, `random_police`, `random_trains`, `random_boats`, `hold_clock`, `hold_weather` |
+
+`set("hold_clock", true, hour, minute)` holds a time; without the time it holds the current game time. `set("hold_weather", true, weather)` takes a name from `catalog("weather")` or a weather hash. Passing new values while a hold is on changes it. `infinite_focus` is applied by the menu thread, which owns its hook, within about 30 ms.
+
+| Section | Actions |
+| --- | --- |
+| Teleport | `teleport_to_waypoint`, `undo_teleport`, `cancel_teleport`, `clear_waypoint`, `teleport_forward`, `teleport_up`, `teleport_down`, `teleport_to`, `set_heading`, `save_location`, `teleport_to_location`, `delete_location` |
+| Weapons | `acquire_weapon`, `equip_weapon`, `set_ammo_by_type`, `give_weapon_collection`, `give_largest_weapon_collection`, `refill_current_weapon`, `fill_best_weapon_clip`, `drop_current_weapon`, `remove_all_ammo`, `hide_carried_weapons` |
+| World | `set_clock`, `clock_add_hours`, `set_clock_speed`, `restore_clock_speed`, `set_time_scale`, `restore_time_scale`, `set_traffic_density`, `set_pedestrian_density`, `set_weather`, `restore_weather`, `random_weather`, `clear_weather_override`, `set_wind_direction`, `set_gravity_level`, `clear_area`, `stop_fires`, `repair_nearby_vehicles`, `launch_nearby_vehicles`, `explode_nearby_vehicles`, `set_camera_shake`, `stop_camera_shake`, `set_timecycle_strength`, `clear_screen_effects`, `skip_radio_station`, `explosion_ahead` |
+| Player | `restore_health`, `restore_vitals`, `set_vital`, `set_max_health`, `set_health_recharge`, `set_opacity`, `clean_player`, `activate_special_ability`, `launch_upward`, `jump`, `suicide`, `extinguish_player`, `set_accuracy`, `set_sweat`, `set_move_rate`, `set_noclip_speed`, `refill_armour`, `clone_player`, `spawn_ped`, `delete_spawned_peds`, `restore_stamina`, `get_unstuck`, `bring_secondary_player`, `teleport_to_secondary_player`, `set_stamina_modifiers`, `reset_stamina_modifiers` |
+| Wanted level and progress | `clear_wanted_level`, `set_wanted_level`, `set_max_wanted_level`, `add_cash`, `set_attributes`, `set_criminal_record`, `set_relationship` |
+| Vehicle | `refresh_vehicle_catalog`, `collect_nearby_vehicle_models`, `spawn_vehicle`, `cancel_vehicle_spawn`, `repair_vehicle`, `burst_tyres`, `explode_vehicle`, `remove_tracker`, `unlock_vehicle`, `warp_into_nearest_vehicle`, `boost_vehicle`, `stop_vehicle`, `set_power_increase`, `set_max_speed`, `set_steer_bias`, `vehicle_engine`, `kill_engine`, `fill_fuel`, `empty_fuel`, `clean_vehicle`, `dirty_vehicle`, `upright_vehicle`, `launch_vehicle`, `mark_vehicle_owned`, `extinguish_vehicle`, `vehicle_handbrake`, `vehicle_burnout`, `vehicle_alarm`, `vehicle_seatbelt`, `vehicle_hazards`, `vehicle_interior_light`, `vehicle_fullbeam`, `set_vehicle_lights`, `set_door_lock`, `open_doors`, `close_doors`, `break_doors`, `toggle_extra` |
+
+`action_args` lists each action's arguments and ranges, which match the menu's sliders. Optional arguments take the menu's defaults. While the menu's World tab is open, its density sliders set the multipliers again every frame, overriding `set_traffic_density` and `set_pedestrian_density`. The speedometer overlay and the Spawn button's "enter" and "unlocked" checkboxes are menu settings rather than game options: use `spawn_vehicle`'s arguments instead.
 
 ### Memory API
 
@@ -129,7 +180,7 @@ New-Item -ItemType Directory -Force build/gta6master-distribution
 Copy-Item build/gta6master-release/gta6master.exe,build/gta6master-release/gta6master-cli.exe,build/gta6master-release/gta6master.dll,build/gta6master-release/README.md,build/gta6master-release/README.zh-CN.md,build/gta6master-release/LICENSE,build/gta6master-release/LICENSE-Dear-ImGui.txt,build/gta6master-release/LICENSE-MinHook.txt,build/gta6master-release/LICENSE-Lua-5.4.txt build/gta6master-distribution
 New-Item -ItemType Directory -Force build/gta6master-distribution/examples
 Copy-Item build/gta6master-release/examples/quick_actions.lua build/gta6master-distribution/examples
-Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua build/gta6master-distribution/examples
+Copy-Item build/gta6master-release/examples/native_invoke.lua,build/gta6master-release/examples/position_probe.lua,build/gta6master-release/examples/trainer_options.lua build/gta6master-distribution/examples
 Compress-Archive -Path build/gta6master-distribution/* -DestinationPath build/gta6master-x64.zip -Force
 ```
 

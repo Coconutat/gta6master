@@ -31,6 +31,7 @@ std::atomic<ApplyDelta> g_original{};
 bool g_hook_enabled{};
 std::atomic<bool> g_available{};
 std::atomic<bool> g_enabled{};
+std::atomic<int> g_request{-1};  // -1 none, 0 off, 1 on
 std::atomic<unsigned> g_active_calls{};
 
 template <std::size_t N>
@@ -103,6 +104,21 @@ bool set_enabled(bool value) noexcept {
     }
     g_enabled.store(value, std::memory_order_release);
     return true;
+}
+
+bool request_pending(bool& value) noexcept {
+    const int request = g_request.load(std::memory_order_acquire);
+    if (request < 0) return false;
+    value = request != 0;
+    return true;
+}
+
+void request(bool value) noexcept { g_request.store(value ? 1 : 0, std::memory_order_release); }
+
+bool apply_request() noexcept {
+    const int value = g_request.exchange(-1, std::memory_order_acq_rel);
+    if (value < 0 || (value == 1) == g_enabled.load(std::memory_order_acquire)) return true;
+    return set_enabled(value == 1);
 }
 
 bool disable_hook() noexcept {

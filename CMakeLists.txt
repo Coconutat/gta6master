@@ -108,6 +108,7 @@ install(FILES analysis/pc-modifier-review.md analysis/pc-config-xrefs.tsv
 install(FILES examples/quick_actions.lua DESTINATION examples)
 install(FILES examples/native_invoke.lua DESTINATION examples)
 install(FILES examples/position_probe.lua DESTINATION examples)
+install(FILES examples/trainer_options.lua DESTINATION examples)
 install(FILES "${imgui_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-Dear-ImGui.txt)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION . RENAME LICENSE-MinHook.txt)
 install(FILES LICENSE-Lua-5.4.txt DESTINATION .)
