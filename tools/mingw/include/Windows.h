@@ -1,2 +1,2 @@
 // MinGW ships lowercase Windows SDK headers; Linux filesystems are case-sensitive.
-#include <windows.h>
+#include_next <windows.h>
