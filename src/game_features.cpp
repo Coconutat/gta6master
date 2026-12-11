@@ -731,8 +731,8 @@ bool queue_action(Text queued_status, std::function<Text()> action) {
         g_status.store(Text::SpawnBusy);
         return false;
     }
-    if (player_progress::cash_busy()) {
-        g_status.store(Text::CashTransactionPending);
+    if (player_progress::money_busy()) {
+        g_status.store(Text::MoneyTransactionPending);
         return false;
     }
     if (trainer_features::teleport_busy()) {

@@ -1063,12 +1063,23 @@ private:
         }
         ImGui::EndDisabled();
         ImGui::SeparatorText(text(Text::PlayerEconomySection));
+        using player_progress::MoneyAction;
+        const auto money_button = [&](Text label, MoneyAction action, std::int64_t amount) {
+            ImGui::BeginDisabled(amount <= 0 || amount > player_progress::max_money_amount ||
+                player_progress::money_busy() || !player_progress::money_action_available(action));
+            if (ImGui::Button(text(label))) player_progress::change_money(action, amount);
+            ImGui::EndDisabled();
+        };
         ImGui::SetNextItemWidth(220.0f * dpi_scale_);
         ImGui::InputScalar(text(Text::CashAmount), ImGuiDataType_S64, &cash_amount_);
-        ImGui::BeginDisabled(!player_progress::cash_transactions_available() ||
-            player_progress::cash_busy() || cash_amount_ <= 0 || cash_amount_ > 10000000);
-        if (ImGui::Button(text(Text::AddCash))) player_progress::add_cash(cash_amount_);
-        ImGui::EndDisabled();
+        money_button(Text::AddCash, MoneyAction::AddCash, cash_amount_);
+        ImGui::SameLine();
+        money_button(Text::RemoveCash, MoneyAction::RemoveCash, cash_amount_);
+        ImGui::SetNextItemWidth(220.0f * dpi_scale_);
+        ImGui::InputScalar(text(Text::BuckMeAmount), ImGuiDataType_S64, &buckme_amount_);
+        money_button(Text::DepositBuckMe, MoneyAction::DepositBuckMe, buckme_amount_);
+        ImGui::SameLine();
+        money_button(Text::WithdrawBuckMe, MoneyAction::WithdrawBuckMe, buckme_amount_);
         const auto runtime_status = utf8(native_invoker::status());
         ImGui::TextWrapped(text(Text::NativeRuntime), runtime_status.c_str());
     }
@@ -1642,6 +1653,7 @@ private:
     int max_wanted_level_{5};
     int player_accuracy_{100};
     std::int64_t cash_amount_{999999};
+    std::int64_t buckme_amount_{100};
     ULONGLONG next_health_refresh_{};
     ULONGLONG next_world_refresh_{};
     ULONGLONG next_location_load_{};

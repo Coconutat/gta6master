@@ -85,9 +85,9 @@ IDA 中有成组菜单配置项、操作说明、状态文案和实现日志。�
 
 - PC 菜单把开户、银行余额和 stash 余额/设值分别注册为 `pl.money.bankopen`、`pl.money.bank`、`pl.money.stash`、`pl.money.bank.set`、`pl.money.stash.set`。开户路径 `0x180069730` 先读取故事内角色与 inventory 数据，校验银行定义，再按可用空间建立并提交游戏库存事务。它只在游戏没有 checking place 时创建一次，并读回 checking place 是否存在。
 - PC 付款 worker `0x1800718D0` 同时扫描 cash、bank、stash 三处库存余额和上限，按账户状态、库存是否 ready、当前账户是否已开放及剩余容量计算计划金额/位置。它通过支付定义验证后提交游戏付款事务，之后轮询目标账户余额；若角色或 inventory owner 变化则中断，提交后 10 秒仍未匹配预期余额则报告未确认。缺少 bank place 或 stash 时不自动开户，而是返回对应状态。
-- 当前 gta6master 的 `player_progress::add_cash` 仅把现金作为目标账户，并通过当前 Ped、inventory owner、交易提交和 cash balance 读回完成分批事务；代码没有 bank/stash 账户选择、checking-place 开户或相应账户余额 getter。不得把现有现金交易成功当作银行/藏匿功能已迁入。
+- 首次对照时，gta6master 已通过当前 Ped、inventory owner 和余额读回完成分批现金奖励。银行交易需要进一步确认 Scarlett 的位置定义和具体库存容器。
 - Scarlett Native TSV 有库存交易 begin/add/commit/abort 等 likely 条目，以及 `_0xB5861D31A27F7772`（`invId,currency,location,amount,out`）likely 候选；它们的名称/参数语义未达到 confirmed，也未证明对应 PC 的 cash、checking、stash 枚举和付款定义。Scarlett 也未确认 PC 检查的 bank place 与 stash 生命周期对应关系。
-- **迁移状态：未迁入。** 需要先在 Scarlett IDB 确认交易 Native 的 handler/worker、账户和货币枚举、容量读取及失败回滚，再为每类账户实现提交后读回和角色切换中断处理。开户和存款会修改进度数据，不能只接一个金额 setter。
+- **Scarlett 1.0.2.1 后续迁移**已接入 BuckMe 入账、BuckMe 扣款和随身现金扣款。三个入口共用角色库存和余额读回，每次只提交一个目标账户的交易。开户与 stash 独立操作仍未迁入。见 [Scarlett 库存交易记录](ps5-feature-port.md#buckme-与随身现金交易)。
 
 ### 商店免费购物与围栏售价倍率
 

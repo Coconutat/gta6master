@@ -1329,6 +1329,16 @@ struct TrainerAction {
 
 bool always() noexcept { return true; }
 
+template<player_progress::MoneyAction Action>
+constexpr TrainerAction money_action(const char* name) {
+    return {name, "integer amount 1-10000000",
+        [] { return player_progress::money_action_available(Action) && !player_progress::money_busy(); },
+        [](ActionArgs& args) {
+            const auto amount = args.integer("amount", 1, static_cast<int>(player_progress::max_money_amount));
+            return !args.failed() && player_progress::change_money(Action, amount);
+        }};
+}
+
 using game_features::PositionStep;
 using world_features::WorldDensity;
 
@@ -1521,9 +1531,13 @@ constexpr TrainerAction kTrainerActions[]{
         const int level = a.integer("level", 0, 5); return !a.failed() && GF::set_wanted_level(level); }},
     {"set_max_wanted_level", "level 0-6", GF::wanted_level_available, [](ActionArgs& a) {
         const int level = a.integer("level", 0, 6); return !a.failed() && GF::set_max_wanted_level(level); }},
-    {"add_cash", "amount 1-10000000", [] { return PP::cash_transactions_available() && !PP::cash_busy(); },
-        [](ActionArgs& a) { const auto amount = a.number("amount", 1, 10000000);
-            return !a.failed() && PP::add_cash(static_cast<std::int64_t>(amount)); }},
+    {"add_cash", "amount 1-10000000",
+        [] { return PP::money_action_available(PP::MoneyAction::AddCash) && !PP::money_busy(); },
+        [](ActionArgs& a) { const auto amount = a.number("amount", 1, PP::max_money_amount);
+            return !a.failed() && PP::change_money(PP::MoneyAction::AddCash, static_cast<std::int64_t>(amount)); }},
+    money_action<PP::MoneyAction::DepositBuckMe>("deposit_buckme"),
+    money_action<PP::MoneyAction::WithdrawBuckMe>("withdraw_buckme"),
+    money_action<PP::MoneyAction::RemoveCash>("remove_cash"),
     {"set_attributes", "character (\"lucia\" or \"jason\"), four ranks 0-100", PP::attributes_available,
         [](ActionArgs& a) {
             const int character = character_argument(a);
